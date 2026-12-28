@@ -822,3 +822,19 @@ func serve(s *Server, w http.ResponseWriter, r *http.Request) {
 	_ = s.build()
 	s.serve(w, r)
 }
+
+func TestRoutePermissionComposition(t *testing.T) {
+	r := Route{Method: http.MethodGet, Path: "/users", Permissions: []string{"read"}, Handler: func(http.ResponseWriter, *http.Request) {}}
+	mid := func(next http.HandlerFunc) http.HandlerFunc { return next }
+	check := func(next http.HandlerFunc, permissions []string) http.HandlerFunc {
+		assert.Equal(t, r.Permissions, permissions)
+		return next
+	}
+	fr := featuredRoutes{routes: WithMiddlewares([]Middleware{mid, mid}, r)}
+	WithPrefix("/api")(&fr)
+	rs := WithPermissionsMiddleware(check, fr.routes...)
+	rs = WithPermissionsMiddleware(check, WithMiddleware(mid, rs...)...)
+	assert.Equal(t, r.Permissions, rs[0].Permissions)
+	assert.Equal(t, "/api/users", rs[0].Path)
+	assert.Equal(t, "/users", r.Path)
+}

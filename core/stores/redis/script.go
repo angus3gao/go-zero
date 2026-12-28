@@ -22,10 +22,14 @@ var (
 	zCompareHigherScript    = NewScript(zCompareHigherLuaScript)
 
 	//go:embed markdirtyluascript.lua
-	markdirtyluascript string
-	markdirtyscript    = NewScript(markdirtyluascript)
+	markDirtyLua    string
+	markDirtyScript = NewScript(markDirtyLua)
 
-	//go:embed setandmarkdirtyluascript.lua
-	setandmarkdirtyluascript string
-	setandmarkdirtyscript    = NewScript(setandmarkdirtyluascript)
+	//go:embed claimdirty.lua
+	claimDirtyLua    string
+	claimDirtyScript = NewScript(claimDirtyLua)
+
+	//go:embed finishdirty.lua
+	finishDirtyLua    string
+	finishDirtyScript = NewScript(finishDirtyLua)
 )

@@ -22,20 +22,7 @@ func (b *discovBuilder) Build(target resolver.Target, cc resolver.ClientConn, _ 
 	}
 
 	update := func() {
-		vals := subset(sub.Values(), subsetSize)
-		addrs := make([]resolver.Address, 0, len(vals))
-		for _, val := range vals {
-			publishInfo, err := discov.DecodePublishInfo(val)
-			if err != nil {
-				logx.Errorf("DecodePublishInfo.Value: %s, err: %v", val, err)
-				break
-			}
-			logx.Infof("discovBuilder.Build serverName: %s, Addr: %s", publishInfo.ServerName, publishInfo.Addr)
-			addrs = append(addrs, resolver.Address{
-				Addr:       publishInfo.Addr,
-				ServerName: publishInfo.ServerName,
-			})
-		}
+		addrs := resolveAddresses(sub.Values())
 		if err := cc.UpdateState(resolver.State{
 			Addresses: addrs,
 		}); err != nil {
@@ -49,6 +36,22 @@ func (b *discovBuilder) Build(target resolver.Target, cc resolver.ClientConn, _ 
 		cc:  cc,
 		sub: sub,
 	}, nil
+}
+
+func resolveAddresses(values []string) []resolver.Address {
+	addrs := make([]resolver.Address, 0, min(len(values), subsetSize))
+	for _, val := range subset(values, len(values)) {
+		info, err := discov.DecodePublishInfo(val)
+		if err != nil {
+			logx.Errorf("invalid service record: %v", err)
+			continue
+		}
+		addrs = append(addrs, resolver.Address{Addr: info.Addr, ServerName: info.ServerName})
+		if len(addrs) == subsetSize {
+			break
+		}
+	}
+	return addrs
 }
 
 func (b *discovBuilder) Scheme() string {

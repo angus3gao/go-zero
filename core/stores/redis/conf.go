@@ -63,6 +63,9 @@ type (
 // Deprecated: use MustNewRedis or NewRedis instead.
 func (rc RedisConf) NewRedis() *Redis {
 	var opts []Option
+	if rc.Prefix != "" {
+		opts = append(opts, WithPrefix(rc.Prefix))
+	}
 	if rc.Type == ClusterType {
 		opts = append(opts, Cluster())
 	}

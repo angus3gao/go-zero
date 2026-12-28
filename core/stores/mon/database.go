@@ -3,6 +3,7 @@ package mon
 import (
 	"context"
 	"strings"
+	"sync"
 
 	"github.com/zeromicro/go-zero/core/breaker"
 	"github.com/zeromicro/go-zero/core/logx"
@@ -18,7 +19,8 @@ type (
 		database    *mongo.Database
 		brk         breaker.Breaker
 		opts        []Option
-		collections map[string]Collection
+		collections sync.Map
+		close       func() error
 	}
 )
 
@@ -29,38 +31,42 @@ func MustNewDatabase(uri, db, collection string, opts ...Option) *Database {
 }
 
 func NewDatabase(uri, db string, opts ...Option) (*Database, error) {
-	cli, err := getClient(uri, opts...)
+	cli, release, err := acquireClient(uri, opts...)
 	if err != nil {
 		return nil, err
 	}
 
 	name := strings.Join([]string{uri, db}, "/")
 	brk := breaker.GetBreaker(uri)
-	return newDatabase(name, cli.Database(db), brk, opts...), nil
+	dbHandle := newDatabase(name, cli.Database(db), brk, opts...)
+	dbHandle.close = release
+	return dbHandle, nil
 }
 
 func newDatabase(name string, database *mongo.Database, brk breaker.Breaker,
 	opts ...Option) *Database {
 	return &Database{
-		name:        name,
-		database:    database,
-		brk:         brk,
-		opts:        opts,
-		collections: map[string]Collection{},
+		name:     name,
+		database: database,
+		brk:      brk,
+		opts:     opts,
 	}
 }
 
+// Close releases this handle. Other databases and models may still use the client.
 func (db *Database) Close() error {
-	return db.database.Client().Disconnect(context.Background())
+	if db.close == nil {
+		return nil
+	}
+	return db.close()
 }
 
 func (db *Database) Collection(collection string) Collection {
-	if db.collections[collection] != nil {
-		return db.collections[collection]
+	if coll, ok := db.collections.Load(collection); ok {
+		return coll.(Collection)
 	}
-	coll := newCollection(db.database.Collection(collection), db.brk)
-	db.collections[collection] = coll
-	return coll
+	coll, _ := db.collections.LoadOrStore(collection, newCollection(db.database.Collection(collection), db.brk))
+	return coll.(Collection)
 }
 
 func (db *Database) CreateIndex(ctx context.Context, collection string, unique bool, fields ...string) error {
@@ -72,11 +78,5 @@ func (db *Database) CreateIndex(ctx context.Context, collection string, unique b
 		Keys:    keys,
 		Options: mongoOptions.Index().SetUnique(unique),
 	})
-	if err != nil {
-		if strings.Contains(err.Error(), "with different options") {
-			return nil
-		}
-		return err
-	}
-	return nil
+	return err
 }

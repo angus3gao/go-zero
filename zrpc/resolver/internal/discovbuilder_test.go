@@ -56,3 +56,8 @@ func (m mockClientConn) NewServiceConfig(_ string) {
 func (m mockClientConn) ParseServiceConfig(_ string) *serviceconfig.ParseResult {
 	return nil
 }
+
+func TestResolveAddressesMixedFormats(t *testing.T) {
+	got := resolveAddresses([]string{"bad", "host:80", "{\"Addr\":\"other:81\",\"ServerName\":\"name\"}", "{}"})
+	assert.ElementsMatch(t, []resolver.Address{{Addr: "host:80"}, {Addr: "other:81", ServerName: "name"}}, got)
+}

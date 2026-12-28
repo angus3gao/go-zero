@@ -125,16 +125,18 @@ func ParseJsonBody(r *http.Request, v any) error {
 	return mapping.UnmarshalJsonMap(nil, v)
 }
 
+// ParsePbBody decodes a binary protobuf message, including chunked bodies.
 func ParsePbBody(r *http.Request, v proto.Message) error {
-	defer r.Body.Close()
-
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		return fmt.Errorf("read body failed")
+	if r.Body == nil {
+		return io.ErrUnexpectedEOF
 	}
-
-	if err := proto.Unmarshal(body, v); err != nil {
-		return fmt.Errorf("json to proto failed")
+	defer r.Body.Close()
+	body, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxBodyLen))
+	if err != nil {
+		return fmt.Errorf("read protobuf body: %w", err)
+	}
+	if err := encoding.UnmarshalPb(body, v); err != nil {
+		return fmt.Errorf("decode protobuf body: %w", err)
 	}
 	return nil
 }

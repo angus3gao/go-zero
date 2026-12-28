@@ -50,6 +50,12 @@ type (
 			query func(val any, expire time.Duration) error) error
 	}
 
+	// DirtyCache can persist a typed write record separately from a cache snapshot.
+	DirtyCache interface {
+		IsDirty(ctx context.Context, key string) (bool, error)
+		SetWithDirtyPayloadCtx(ctx context.Context, key string, val any, payload []byte) error
+	}
+
 	cacheCluster struct {
 		dispatcher  *hash.ConsistentHash
 		errNotFound error
@@ -176,6 +182,34 @@ func (cc cacheCluster) SetWithDirtyCtx(ctx context.Context, key string, val any)
 	}
 
 	return c.(Cache).SetWithDirtyCtx(ctx, key, val)
+}
+
+func (cc cacheCluster) dirtyNode(key string) (DirtyCache, error) {
+	c, ok := cc.dispatcher.Get(key)
+	if !ok {
+		return nil, cc.errNotFound
+	}
+	node, ok := c.(DirtyCache)
+	if !ok {
+		return nil, errors.New("cache node does not support dirty payloads")
+	}
+	return node, nil
+}
+
+func (cc cacheCluster) IsDirty(ctx context.Context, key string) (bool, error) {
+	node, err := cc.dirtyNode(key)
+	if err != nil {
+		return false, err
+	}
+	return node.IsDirty(ctx, key)
+}
+
+func (cc cacheCluster) SetWithDirtyPayloadCtx(ctx context.Context, key string, val any, payload []byte) error {
+	node, err := cc.dirtyNode(key)
+	if err != nil {
+		return err
+	}
+	return node.SetWithDirtyPayloadCtx(ctx, key, val, payload)
 }
 
 // Take takes the result from cache first, if not found,

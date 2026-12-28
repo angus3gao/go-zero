@@ -2,6 +2,10 @@ package discov
 
 import (
 	"encoding/json"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/zeromicro/go-zero/core/discov/internal"
@@ -211,31 +215,36 @@ func (p *Publisher) revoke(cli internal.EtcdClient) {
 	}
 }
 
+// EncodePublishInfo keeps plain addresses readable by legacy clients.
 func EncodePublishInfo(info *PublishInfo) (string, error) {
-	buf, err := json.Marshal(info)
-	if err != nil {
-		return "", err
+	if info == nil {
+		return "", fmt.Errorf("missing publish info")
 	}
-
-	// data, err := base64.NewEncrypt().Encrypt(buf)
-	// if err != nil {
-	// 	return "", err
-	// }
-
-	return string(buf), nil
+	if info.ServerName == "" {
+		return info.Addr, nil
+	}
+	buf, err := json.Marshal(info)
+	return string(buf), err
 }
 
+// DecodePublishInfo accepts both legacy host:port records and named endpoints.
 func DecodePublishInfo(data string) (*PublishInfo, error) {
-	// buf, err := base64.NewEncrypt().Decrypt([]byte(data))
-	// if err != nil {
-	// 	return nil, err
-	// }
-
+	data = strings.TrimSpace(data)
 	info := &PublishInfo{}
-	if err := json.Unmarshal([]byte(data), info); err != nil {
-		return nil, err
+	if strings.HasPrefix(data, "{") {
+		if err := json.Unmarshal([]byte(data), info); err != nil {
+			return nil, err
+		}
+	} else {
+		info.Addr = data
 	}
-
+	host, port, err := net.SplitHostPort(info.Addr)
+	if err != nil || host == "" || strings.ContainsAny(host, " \t\r\n/") {
+		return nil, fmt.Errorf("invalid published address %q", info.Addr)
+	}
+	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+		return nil, fmt.Errorf("invalid published port %q", port)
+	}
 	return info, nil
 }
 

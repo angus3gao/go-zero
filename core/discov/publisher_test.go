@@ -462,3 +462,20 @@ func createTempFile(t *testing.T, body []byte) string {
 
 	return tmpFile.Name()
 }
+
+func TestPublishInfoCompatibility(t *testing.T) {
+	for _, info := range []PublishInfo{{Addr: "localhost:8080"}, {Addr: "[::1]:9090", ServerName: "node"}} {
+		val, err := EncodePublishInfo(&info)
+		assert.NoError(t, err)
+		if info.ServerName == "" {
+			assert.Equal(t, info.Addr, val)
+		}
+		got, err := DecodePublishInfo(val)
+		assert.NoError(t, err)
+		assert.Equal(t, &info, got)
+	}
+	for _, bad := range []string{"", "{}", "null", "broken", "host:0", "host:65536", "bad host:80"} {
+		_, err := DecodePublishInfo(bad)
+		assert.Error(t, err)
+	}
+}

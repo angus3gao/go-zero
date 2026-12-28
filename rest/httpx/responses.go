@@ -12,6 +12,7 @@ import (
 	"github.com/zeromicro/go-zero/core/jsonx"
 	"github.com/zeromicro/go-zero/core/logc"
 	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/rest/internal/encoding"
 	"github.com/zeromicro/go-zero/rest/internal/errcode"
 	"github.com/zeromicro/go-zero/rest/internal/header"
 )
@@ -37,6 +38,24 @@ func ErrorCtx(ctx context.Context, w http.ResponseWriter, err error,
 		WriteJsonCtx(ctx, w, code, v)
 	}
 	doHandleError(w, err, buildErrorHandler(ctx), writeJson, fns...)
+}
+
+// ErrorPbCtx writes an error using the protobuf handler. With no handler,
+// use the ordinary HTTP error response.
+func ErrorPbCtx(ctx context.Context, w http.ResponseWriter, err error) {
+	errorLock.RLock()
+	handler := errorPbHandler
+	errorLock.RUnlock()
+	if handler == nil {
+		ErrorCtx(ctx, w, err)
+		return
+	}
+	code, body := handler(ctx, err)
+	if body == nil {
+		w.WriteHeader(code)
+		return
+	}
+	WritePbCtx(ctx, w, code, body)
 }
 
 // Ok writes HTTP 200 OK into w.
@@ -96,6 +115,7 @@ func SetErrorHandlerCtx(handlerCtx func(context.Context, error) (int, any)) {
 	errorHandler = handlerCtx
 }
 
+// SetErrorPbHandlerCtx registers the handler used by ErrorPbCtx.
 func SetErrorPbHandlerCtx(handlerCtx func(context.Context, error) (int, ggProto.Message)) {
 	errorLock.Lock()
 	defer errorLock.Unlock()
@@ -227,7 +247,7 @@ func doWriteJson(w http.ResponseWriter, code int, v any) error {
 }
 
 func doWritePb(w http.ResponseWriter, code int, v ggProto.Message) error {
-	bs, err := ggProto.Marshal(v)
+	bs, err := encoding.MarshalPb(v)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return fmt.Errorf("marshal proto failed, error: %w", err)

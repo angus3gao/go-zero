@@ -15,6 +15,7 @@ import (
 	"github.com/zeromicro/go-zero/core/mapping"
 	"github.com/zeromicro/go-zero/core/trace"
 	"github.com/zeromicro/go-zero/rest/httpc/internal"
+	"github.com/zeromicro/go-zero/rest/internal/encoding"
 	"github.com/zeromicro/go-zero/rest/internal/header"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
@@ -151,7 +152,7 @@ func buildProtoRequest(ctx context.Context, method, url string, headers map[stri
 		}
 
 		// proto -> binary
-		bs, err := proto.Marshal(data)
+		bs, err := encoding.MarshalPb(data)
 		if err != nil {
 			return nil, err
 		}

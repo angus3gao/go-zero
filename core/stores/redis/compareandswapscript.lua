@@ -4,7 +4,7 @@ if val == nil then
 end
 
 if ARGV[1] == val then
-	redis.call('set', KEYS[1], ARGV[2])
+	redis.call('set', KEYS[1], ARGV[2], 'KEEPTTL')
 	return 1
 end
 

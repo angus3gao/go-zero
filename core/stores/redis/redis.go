@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	red "github.com/redis/go-redis/v9"
@@ -186,6 +187,27 @@ func (r *Redis) keysPrefix(keys []string) []string {
 	return fKeys
 }
 
+func (r *Redis) keyPattern(pattern string) string {
+	if r.Prefix == "" {
+		return pattern
+	}
+	escape := strings.NewReplacer("\\", "\\\\", "*", "\\*", "?", "\\?", "[", "\\[", "]", "\\]")
+	return escape.Replace(r.Prefix) + ":" + pattern
+}
+
+func (r *Redis) logicalKeys(keys []string) []string {
+	if r.Prefix == "" {
+		return keys
+	}
+	result := keys[:0]
+	for _, key := range keys {
+		if name, ok := strings.CutPrefix(key, r.Prefix+":"); ok {
+			result = append(result, name)
+		}
+	}
+	return result
+}
+
 func (s *Redis) GetOrSet(ctx context.Context, key string, value interface{}) *CmdResult {
 	return s.runScriptCtx(ctx, getOrSetScript, []string{key}, value)
 }
@@ -196,7 +218,6 @@ func (r *Redis) CompareAndSwap(ctx context.Context, key string, old, value inter
 		return err
 	}
 	if ret == 0 {
-		logx.Errorf("CompareAndSwap err: %s %s %s", key, old, value)
 		return ErrModified
 	}
 	return nil
@@ -211,22 +232,6 @@ func (r *Redis) CompareAndDel(ctx context.Context, key string, old interface{}) 
 		return ErrModified
 	}
 	return nil
-}
-
-func (r *Redis) MarkDirty(ctx context.Context, key string) error {
-	_, err := r.runScriptCtx(ctx, markdirtyscript, []string{"dirty:set", "dirty:queue"}, r.keyPrefix(key)).Result()
-	if err != nil {
-		return err
-	}
-	return err
-}
-
-func (r *Redis) SetAndMarkDirty(ctx context.Context, key string, value string, seconds int) error {
-	_, err := r.runScriptCtx(ctx, setandmarkdirtyscript, []string{"dirty:set", "dirty:queue"}, r.keyPrefix(key), value, seconds).Result()
-	if err != nil {
-		return err
-	}
-	return err
 }
 
 func (r *Redis) ZCompareHigher(ctx context.Context, key string, score, member interface{}) (int, error) {
@@ -747,7 +752,7 @@ func (s *Redis) GetDelCtx(ctx context.Context, key string) (string, error) {
 		return "", err
 	}
 
-	val, err := conn.GetDel(ctx, key).Result()
+	val, err := conn.GetDel(ctx, s.keyPrefix(key)).Result()
 	if errors.Is(err, red.Nil) {
 		return "", nil
 	}
@@ -769,7 +774,7 @@ func (s *Redis) GetExCtx(ctx context.Context, key string, seconds int) (string, 
 		return "", err
 	}
 
-	val, err := conn.GetEx(ctx, key, time.Duration(seconds)*time.Second).Result()
+	val, err := conn.GetEx(ctx, s.keyPrefix(key), time.Duration(seconds)*time.Second).Result()
 	if errors.Is(err, red.Nil) {
 		return "", nil
 	}
@@ -1092,7 +1097,8 @@ func (s *Redis) KeysCtx(ctx context.Context, pattern string) ([]string, error) {
 		return nil, err
 	}
 
-	return conn.Keys(ctx, pattern).Result()
+	keys, err := conn.Keys(ctx, s.keyPattern(pattern)).Result()
+	return s.logicalKeys(keys), err
 }
 
 // Llen is the implementation of redis llen command.
@@ -1265,6 +1271,24 @@ func (s *Redis) MsetCtx(ctx context.Context, fieldsAndValues ...any) (string, er
 		return "", err
 	}
 
+	if s.Prefix != "" {
+		// Let go-redis flatten maps, slices and redis-tagged structs without
+		// sending the command. Only even positions are keys.
+		pipe := conn.Pipeline()
+		args := pipe.MSet(ctx, fieldsAndValues...).Args()[1:]
+		pipe.Discard()
+		for i := 0; i < len(args); i += 2 {
+			switch k := args[i].(type) {
+			case string:
+				args[i] = s.keyPrefix(k)
+			case []byte:
+				args[i] = s.keyPrefix(string(k))
+			default:
+				return "", fmt.Errorf("unsupported prefixed MSET key type %T", k)
+			}
+		}
+		fieldsAndValues = args
+	}
 	return conn.MSet(ctx, fieldsAndValues...).Result()
 }
 
@@ -1330,7 +1354,7 @@ func (s *Redis) PfmergeCtx(ctx context.Context, dest string, keys ...string) err
 		return err
 	}
 
-	_, err = conn.PFMerge(ctx, dest, s.keysPrefix(keys)...).Result()
+	_, err = conn.PFMerge(ctx, s.keyPrefix(dest), s.keysPrefix(keys)...).Result()
 	return err
 }
 
@@ -1481,7 +1505,11 @@ func (s *Redis) ScanCtx(ctx context.Context, cursor uint64, match string, count 
 		return nil, 0, err
 	}
 
-	return conn.Scan(ctx, cursor, match, count).Result()
+	if match == "" && s.Prefix != "" {
+		match = "*"
+	}
+	keys, next, err := conn.Scan(ctx, cursor, s.keyPattern(match), count).Result()
+	return s.logicalKeys(keys), next, err
 }
 
 // SetBit is the implementation of redis setbit command.
@@ -1746,7 +1774,7 @@ func (s *Redis) SunionstoreCtx(ctx context.Context, destination string, keys ...
 		return 0, err
 	}
 
-	v, err := conn.SUnionStore(ctx, destination, s.keysPrefix(keys)...).Result()
+	v, err := conn.SUnionStore(ctx, s.keyPrefix(destination), s.keysPrefix(keys)...).Result()
 	if err != nil {
 		return 0, err
 	}
@@ -1889,7 +1917,7 @@ func (s *Redis) XAckCtx(ctx context.Context, stream string, group string, ids ..
 		return 0, err
 	}
 
-	return conn.XAck(ctx, stream, group, ids...).Result()
+	return conn.XAck(ctx, s.keyPrefix(stream), group, ids...).Result()
 }
 
 // XAdd adds a new entry to a Redis stream with the specified ID and field-value pairs.
@@ -1907,7 +1935,7 @@ func (s *Redis) XAddCtx(ctx context.Context, stream string, noMkStream bool, id 
 	}
 
 	return conn.XAdd(ctx, &red.XAddArgs{
-		Stream:     stream,
+		Stream:     s.keyPrefix(stream),
 		ID:         id,
 		Values:     values,
 		NoMkStream: noMkStream,
@@ -1928,7 +1956,7 @@ func (s *Redis) XGroupCreateMkStreamCtx(ctx context.Context, stream string, grou
 		return "", err
 	}
 
-	return conn.XGroupCreateMkStream(ctx, stream, group, start).Result()
+	return conn.XGroupCreateMkStream(ctx, s.keyPrefix(stream), group, start).Result()
 }
 
 // XGroupCreate creates a consumer group for a Redis stream.
@@ -1945,7 +1973,7 @@ func (s *Redis) XGroupCreateCtx(ctx context.Context, stream string, group string
 		return "", err
 	}
 
-	return conn.XGroupCreate(ctx, stream, group, start).Result()
+	return conn.XGroupCreate(ctx, s.keyPrefix(stream), group, start).Result()
 }
 
 // XGroupSetID sets the last delivered ID for a Redis stream consumer group.
@@ -1960,7 +1988,7 @@ func (s *Redis) XGroupSetIDCtx(ctx context.Context, stream, group, start string)
 		return "", err
 	}
 
-	return conn.XGroupSetID(ctx, stream, group, start).Result()
+	return conn.XGroupSetID(ctx, s.keyPrefix(stream), group, start).Result()
 }
 
 // XInfoConsumers returns information about consumers in a Redis stream consumer group.
@@ -1976,7 +2004,7 @@ func (s *Redis) XInfoConsumersCtx(ctx context.Context, stream string, group stri
 		return nil, err
 	}
 
-	return conn.XInfoConsumers(ctx, stream, group).Result()
+	return conn.XInfoConsumers(ctx, s.keyPrefix(stream), group).Result()
 }
 
 // XInfoGroups returns information about consumer groups for a Redis stream.
@@ -1991,7 +2019,7 @@ func (s *Redis) XInfoGroupsCtx(ctx context.Context, stream string) ([]red.XInfoG
 		return nil, err
 	}
 
-	return conn.XInfoGroups(ctx, stream).Result()
+	return conn.XInfoGroups(ctx, s.keyPrefix(stream)).Result()
 }
 
 // XInfoStream returns general information about a Redis stream.
@@ -2006,7 +2034,7 @@ func (s *Redis) XInfoStreamCtx(ctx context.Context, stream string) (*red.XInfoSt
 		return nil, err
 	}
 
-	return conn.XInfoStream(ctx, stream).Result()
+	return conn.XInfoStream(ctx, s.keyPrefix(stream)).Result()
 }
 
 // XReadGroup reads messages from Redis streams as part of a consumer group.
@@ -2052,7 +2080,12 @@ func (s *Redis) XReadGroupCtx(ctx context.Context, node RedisNode, group string,
 		return nil, ErrNilNode
 	}
 
-	return node.XReadGroup(ctx, &red.XReadGroupArgs{
+	if s.Prefix != "" {
+		// XREADGROUP takes N stream names followed by N IDs.
+		n := len(streams) / 2
+		streams = append(s.keysPrefix(streams[:n]), streams[n:]...)
+	}
+	result, err := node.XReadGroup(ctx, &red.XReadGroupArgs{
 		Group:    group,
 		Consumer: consumerId,
 		Count:    count,
@@ -2060,6 +2093,12 @@ func (s *Redis) XReadGroupCtx(ctx context.Context, node RedisNode, group string,
 		NoAck:    noAck,
 		Streams:  streams,
 	}).Result()
+	if s.Prefix != "" {
+		for i := range result {
+			result[i].Stream = strings.TrimPrefix(result[i].Stream, s.Prefix+":")
+		}
+	}
+	return result, err
 }
 
 // Zadd is the implementation of redis zadd command.
@@ -2746,7 +2785,9 @@ func (s *Redis) ZunionstoreCtx(ctx context.Context, dest string, store *ZStore) 
 		return 0, err
 	}
 
-	return conn.ZUnionStore(ctx, s.keyPrefix(dest), store).Result()
+	prefixed := *store
+	prefixed.Keys = s.keysPrefix(store.Keys)
+	return conn.ZUnionStore(ctx, s.keyPrefix(dest), &prefixed).Result()
 }
 
 func (s *Redis) checkConnection(pingTimeout time.Duration) error {

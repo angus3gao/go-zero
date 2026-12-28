@@ -2,17 +2,23 @@ package monc
 
 import (
 	"context"
+	"errors"
+	"strings"
 
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/stores/cache"
 	"github.com/zeromicro/go-zero/core/stores/mon"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 	"github.com/zeromicro/go-zero/core/syncx"
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 var (
+	// ErrDirtyPending means an operator update would overtake a queued snapshot.
+	ErrDirtyPending = errors.New("a dirty snapshot is still pending for this key")
+
 	// ErrNotFound is an alias of mongo.ErrNoDocuments.
 	ErrNotFound = mongo.ErrNoDocuments
 
@@ -24,7 +30,8 @@ var (
 // A Model is a mongo model that built with cache capability.
 type Model struct {
 	*mon.Model
-	cache cache.Cache
+	cache      cache.Cache
+	collection string
 }
 
 // MustNewModel returns a Model with a cache cluster, exists on errors.
@@ -66,8 +73,9 @@ func newModel(uri, db, collection string, c cache.Cache) (*Model, error) {
 	}
 
 	return &Model{
-		Model: model,
-		cache: c,
+		Model:      model,
+		cache:      c,
+		collection: collection,
 	}, nil
 }
 
@@ -268,8 +276,58 @@ func (mm *Model) UpdateOne(ctx context.Context, key string, filter, update any,
 	return res, nil
 }
 
+// UpdateOneWithCacheDirty queues a complete, replaceable snapshot for one
+// document. Use a stable key per filter. MongoDB operators and pipelines
+// cannot be coalesced or replayed safely, so apply them synchronously.
 func (mm *Model) UpdateOneWithCacheDirty(ctx context.Context, key string, filter, update any) error {
-	return mm.cache.SetWithDirtyCtx(ctx, key, update)
+	dirty, ok := mm.cache.(cache.DirtyCache)
+	if !ok || mm.collection == "" {
+		return errors.New("dirty writes require a collection and a cache supporting dirty payloads")
+	}
+	condition, err := bson.Marshal(filter)
+	if err != nil {
+		return err
+	}
+	if _, err := bson.Raw(condition).IndexErr(0); err != nil {
+		return errors.New("empty dirty filter")
+	}
+
+	var data bson.Raw
+	_, pipeline := update.(mongo.Pipeline)
+	operator := false
+	if !pipeline {
+		data, err = bson.Marshal(update)
+		if err != nil {
+			return err
+		}
+		first, err := data.IndexErr(0)
+		if err != nil {
+			return errors.New("empty dirty snapshot")
+		}
+		operator = strings.HasPrefix(first.Key(), "$")
+	}
+	if pipeline || operator {
+		pending, err := dirty.IsDirty(ctx, key)
+		if err != nil {
+			return err
+		}
+		if pending {
+			return ErrDirtyPending
+		}
+		res, err := mm.UpdateOne(ctx, key, filter, update)
+		if err != nil {
+			return err
+		}
+		if res.MatchedCount == 0 {
+			return ErrNotFound
+		}
+		return nil
+	}
+	payload, err := bson.Marshal(dirtySnapshot{Collection: mm.collection, Filter: condition, Data: data})
+	if err != nil {
+		return err
+	}
+	return dirty.SetWithDirtyPayloadCtx(ctx, key, update, payload)
 }
 
 // UpdateOneNoCache updates the first document that matches filter with update.

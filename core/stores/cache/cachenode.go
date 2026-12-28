@@ -134,13 +134,22 @@ func (c cacheNode) SetWithExpireCtx(ctx context.Context, key string, val any,
 	return c.rds.SetexCtx(ctx, key, string(data), int(math.Ceil(expire.Seconds())))
 }
 
+func (c cacheNode) IsDirty(ctx context.Context, key string) (bool, error) {
+	return c.rds.IsDirty(ctx, key)
+}
+
 func (c cacheNode) SetWithDirtyCtx(ctx context.Context, key string, val any) error {
+	return c.SetWithDirtyPayloadCtx(ctx, key, val, nil)
+}
+
+func (c cacheNode) SetWithDirtyPayloadCtx(ctx context.Context, key string, val any, payload []byte) error {
 	data, err := jsonx.Marshal(val)
 	if err != nil {
 		return err
 	}
 
-	return c.rds.SetAndMarkDirty(ctx, key, string(data), int(math.Ceil(c.aroundDuration(c.expiry).Seconds())))
+	ttl := int(math.Ceil(c.aroundDuration(c.expiry).Seconds()))
+	return c.rds.SetAndMarkDirtyWithPayload(ctx, key, string(data), ttl, payload)
 }
 
 // String returns a string that represents the cacheNode.

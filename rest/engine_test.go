@@ -15,8 +15,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/core/fs"
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logx/logtest"
+	"github.com/zeromicro/go-zero/core/trace/tracetest"
 	"github.com/zeromicro/go-zero/rest/router"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -380,7 +383,7 @@ func TestEngine_checkedMaxBytes(t *testing.T) {
 }
 
 func TestEngine_notFoundHandler(t *testing.T) {
-	logx.Disable()
+	logtest.Discard(t)
 
 	ng := newEngine(RestConf{})
 	ts := httptest.NewServer(ng.notFoundHandler(nil))
@@ -400,7 +403,7 @@ func TestEngine_notFoundHandler(t *testing.T) {
 }
 
 func TestEngine_notFoundHandlerNotNil(t *testing.T) {
-	logx.Disable()
+	logtest.Discard(t)
 
 	ng := newEngine(RestConf{})
 	var called int32
@@ -424,7 +427,7 @@ func TestEngine_notFoundHandlerNotNil(t *testing.T) {
 }
 
 func TestEngine_notFoundHandlerNotNilWriteHeader(t *testing.T) {
-	logx.Disable()
+	logtest.Discard(t)
 
 	ng := newEngine(RestConf{})
 	var called int32
@@ -449,7 +452,7 @@ func TestEngine_notFoundHandlerNotNilWriteHeader(t *testing.T) {
 }
 
 func TestEngine_withTimeout(t *testing.T) {
-	logx.Disable()
+	logtest.Discard(t)
 
 	tests := []struct {
 		name    string
@@ -485,7 +488,7 @@ func TestEngine_withTimeout(t *testing.T) {
 }
 
 func TestEngine_ReadWriteTimeout(t *testing.T) {
-	logx.Disable()
+	logtest.Discard(t)
 
 	tests := []struct {
 		name       string
@@ -541,7 +544,7 @@ func TestEngine_ReadWriteTimeout(t *testing.T) {
 }
 
 func TestEngine_start(t *testing.T) {
-	logx.Disable()
+	logtest.Discard(t)
 
 	t.Run("http", func(t *testing.T) {
 		ng := newEngine(RestConf{
@@ -581,4 +584,23 @@ func (m mockedRouter) SetNotAllowedHandler(_ http.Handler) {
 
 func ptrOfDuration(d time.Duration) *time.Duration {
 	return &d
+}
+
+func TestAccessLogIncludesServerTrace(t *testing.T) {
+	prev := otel.GetTracerProvider()
+	defer otel.SetTracerProvider(prev)
+	tracetest.NewInMemoryExporter(t)
+	logs := logtest.NewCollector(t)
+	var conf RestConf
+	conf.Middlewares.Trace = true
+	conf.Middlewares.Log = true
+	ng := newEngine(conf)
+	chn := ng.buildChainWithNativeMiddlewares(featuredRoutes{}, Route{Path: "/users"}, nil)
+	var traceID string
+	chn.ThenFunc(func(w http.ResponseWriter, r *http.Request) {
+		traceID = trace.SpanContextFromContext(r.Context()).TraceID().String()
+		w.WriteHeader(http.StatusInternalServerError)
+	}).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/users", nil))
+	assert.NotEmpty(t, traceID)
+	assert.Contains(t, logs.String(), traceID)
 }
