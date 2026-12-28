@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/zeromicro/go-zero/core/logx/logtest"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -41,18 +42,37 @@ func TestDatabaseSharedClient(t *testing.T) {
 }
 
 func TestCreateIndexConflict(t *testing.T) {
-	opts := options.Client()
-	opts.Deployment = drivertest.NewMockDeployment(bson.D{
-		{Key: "ok", Value: 0},
-		{Key: "code", Value: 85},
-		{Key: "errmsg", Value: "Index already exists with different options"},
-	})
-	client, err := mongo.Connect(opts)
-	require.NoError(t, err)
-	Inject(t.Name(), client)
-	db, err := NewDatabase(t.Name(), "db")
-	require.NoError(t, err)
-	defer db.Close()
-	err = db.CreateIndex(t.Context(), "users", true, "name")
-	require.ErrorContains(t, err, "with different options")
+	for _, test := range []struct {
+		name   string
+		code   int
+		msg    string
+		logged bool
+	}{
+		{"legacy server", 85, "Index with name: name_1 already exists with different options", true},
+		{"recent server", 86, "An existing index has the same name as the requested index.", false},
+		{"duplicate data", 11000, "E11000 duplicate key error", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			logs := logtest.NewCollector(t)
+			opts := options.Client()
+			opts.Deployment = drivertest.NewMockDeployment(bson.D{
+				{Key: "ok", Value: 0},
+				{Key: "code", Value: test.code},
+				{Key: "errmsg", Value: test.msg},
+			})
+			client, err := mongo.Connect(opts)
+			require.NoError(t, err)
+			Inject(t.Name(), client)
+			db, err := NewDatabase(t.Name(), "db")
+			require.NoError(t, err)
+			defer db.Close()
+			err = db.CreateIndex(t.Context(), "users", true, "name")
+			if test.logged {
+				require.NoError(t, err)
+				require.Contains(t, logs.String(), "was not applied")
+			} else {
+				require.ErrorContains(t, err, test.msg)
+			}
+		})
+	}
 }

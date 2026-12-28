@@ -148,3 +148,23 @@ func TestDirtyDeadLetterLegacy(t *testing.T) {
 	require.NoError(t, r.FinishDirty(ctx, task, 0))
 	require.Empty(t, s.Keys())
 }
+
+func TestDirtyLegacyDuplicates(t *testing.T) {
+	s := miniredis.RunT(t)
+	r := New(s.Addr())
+	ctx := t.Context()
+	require.NoError(t, s.Set("a", "1"))
+	require.NoError(t, s.Set("b", "2"))
+	_, err := r.Lpush("dirty:queue", "a", "a", "a", "b")
+	require.NoError(t, err)
+	first, err := r.ClaimDirty(ctx, time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, "a", first.Key)
+	second, err := r.ClaimDirty(ctx, time.Minute)
+	require.NoError(t, err)
+	require.NotNil(t, second)
+	require.Equal(t, "b", second.Key)
+	none, err := r.ClaimDirty(ctx, time.Minute)
+	require.NoError(t, err)
+	require.Nil(t, none)
+}

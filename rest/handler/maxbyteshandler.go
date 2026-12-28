@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/zeromicro/go-zero/rest/internal"
+	"github.com/zeromicro/go-zero/rest/internal/bodylimit"
 )
 
 // MaxBytesHandler returns a middleware that limit reading of http request body.
@@ -22,6 +23,7 @@ func MaxBytesHandler(n int64) func(http.Handler) http.Handler {
 				w.WriteHeader(http.StatusRequestEntityTooLarge)
 			} else {
 				if r.Body != nil {
+					r = r.WithContext(bodylimit.With(r.Context(), n))
 					r.Body = http.MaxBytesReader(w, r.Body, n)
 				}
 				next.ServeHTTP(w, r)

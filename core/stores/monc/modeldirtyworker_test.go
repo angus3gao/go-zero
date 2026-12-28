@@ -3,7 +3,9 @@ package monc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,7 +26,7 @@ func TestDirtyWorkerSnapshots(t *testing.T) {
 	coll := mon.NewMockCollection(gomock.NewController(t))
 	model := mustNewTestNodeModel(coll, r)
 	model.collection = "users"
-	worker := MustNewModelDirtyWorker(nil, r, ModelDirtyWorkerConf{})
+	worker := MustNewModelDirtyWorker(nil, r, ModelDirtyWorkerConf{Concurrency: 1})
 	worker.collection = func(name string) mon.Collection { require.Equal(t, "users", name); return coll }
 	ctx := t.Context()
 	id := bson.NewObjectID()
@@ -131,7 +133,7 @@ func newDirtyFixture(t *testing.T) (*miniredis.Miniredis, *mon.MockCollection, *
 	coll := mon.NewMockCollection(gomock.NewController(t))
 	model := mustNewTestNodeModel(coll, r)
 	model.collection = "users"
-	worker := MustNewModelDirtyWorker(nil, r, ModelDirtyWorkerConf{MaxReject: 3})
+	worker := MustNewModelDirtyWorker(nil, r, ModelDirtyWorkerConf{MaxReject: 3, Concurrency: 1})
 	worker.collection = func(string) mon.Collection { return coll }
 	return s, coll, model, worker
 }
@@ -241,4 +243,77 @@ func TestDirtyFlushDropsStaleCache(t *testing.T) {
 	_, err := worker.drain(ctx)
 	require.NoError(t, err)
 	require.Equal(t, "new", read())
+}
+
+func TestDirtyWorkerConcurrency(t *testing.T) {
+	s, coll, model, worker := newDirtyFixture(t)
+	worker.conf.Concurrency = 4
+	worker.conf.OneNum = 20
+	ctx := t.Context()
+	const total = 30
+	for i := range total {
+		require.NoError(t, model.UpdateOneWithCacheDirty(ctx, fmt.Sprint(i), bson.M{"_id": i}, bson.M{"n": i}))
+	}
+	var lock sync.Mutex
+	var active, peak int
+	seen := map[string]int{}
+	coll.EXPECT().UpdateOne(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, filter, _ any, _ ...any) (*mongo.UpdateResult, error) {
+			lock.Lock()
+			active++
+			peak = max(peak, active)
+			seen[filter.(bson.Raw).String()]++
+			lock.Unlock()
+			time.Sleep(5 * time.Millisecond)
+			lock.Lock()
+			active--
+			lock.Unlock()
+			return &mongo.UpdateResult{MatchedCount: 1}, nil
+		}).Times(total)
+	wait, err := worker.drain(ctx)
+	require.NoError(t, err)
+	require.Zero(t, wait)
+	require.Len(t, seen, 20)
+	wait, err = worker.drain(ctx)
+	require.NoError(t, err)
+	require.Positive(t, wait)
+	require.Len(t, seen, total)
+	require.Greater(t, peak, 1)
+	require.LessOrEqual(t, peak, 4)
+	require.False(t, s.Exists("app:dirty:set"))
+}
+
+func TestDirtyPipelineTypes(t *testing.T) {
+	stage := bson.D{{Key: "$set", Value: bson.D{{Key: "n", Value: 1}}}}
+	_, coll, model, _ := newDirtyFixture(t)
+	for _, update := range []any{
+		mongo.Pipeline{stage}, []bson.D{stage}, bson.A{stage}, []bson.M{{"$set": bson.M{"n": 1}}},
+	} {
+		coll.EXPECT().UpdateOne(gomock.Any(), gomock.Any(), update).Return(&mongo.UpdateResult{MatchedCount: 1}, nil)
+		require.NoError(t, model.UpdateOneWithCacheDirty(t.Context(), "k", bson.M{"_id": 1}, update))
+	}
+	raw, err := bson.Marshal(bson.M{"n": 1})
+	require.NoError(t, err)
+	for _, doc := range []any{bson.D{{Key: "n", Value: 1}}, bson.Raw(raw), raw, bson.M{"n": 1}, struct{ N int }{1}, nil} {
+		require.False(t, isPipeline(doc))
+	}
+}
+
+func TestDirtyWorkerConcurrentErrors(t *testing.T) {
+	s, coll, model, worker := newDirtyFixture(t)
+	worker.conf.Concurrency = 10
+	ctx := t.Context()
+	for i := range 20 {
+		require.NoError(t, model.UpdateOneWithCacheDirty(ctx, fmt.Sprint(i), bson.M{"_id": i}, bson.M{"n": i}))
+	}
+	var calls atomic.Int32
+	coll.EXPECT().UpdateOne(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(context.Context, any, any, ...any) (*mongo.UpdateResult, error) {
+			if calls.Add(1) == 5 {
+				s.SetError("LOADING")
+			}
+			return &mongo.UpdateResult{MatchedCount: 1}, nil
+		}).AnyTimes()
+	_, err := worker.drain(ctx)
+	require.Error(t, err)
 }

@@ -8,11 +8,13 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/stores/mon"
 	"github.com/zeromicro/go-zero/core/stores/redis"
+	"github.com/zeromicro/go-zero/core/threading"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -30,7 +32,10 @@ type (
 		ErrorWait int `json:",default=10"`  // retry delay, seconds
 		NilWait   int `json:",default=30"`  // idle delay, seconds
 		OneNum    int `json:",default=100"` // maximum entries per pass
-		MaxReject int `json:",default=10"`  // rejected attempts before a snapshot becomes a dead letter
+		// Concurrency is the number of entries written in parallel. Every
+		// ModelPoolPackage must be safe for concurrent use if it exceeds 1.
+		Concurrency int `json:",default=10"`
+		MaxReject   int `json:",default=10"` // rejected attempts before a snapshot becomes a dead letter
 	}
 
 	// Use BSON for persistence. JSON is only the cache representation.
@@ -60,6 +65,9 @@ func MustNewModelDirtyWorker(mongo *mon.Database, redis *redis.Redis, conf Model
 	}
 	if conf.OneNum <= 0 {
 		conf.OneNum = 100
+	}
+	if conf.Concurrency <= 0 {
+		conf.Concurrency = 10
 	}
 	if conf.MaxReject <= 0 {
 		conf.MaxReject = 10
@@ -93,32 +101,74 @@ func (mdw *ModelDirtyWorker) DirtyWorker(ctx context.Context) {
 	}
 }
 
+// drain processes up to OneNum entries and returns the seconds to wait before
+// the next pass. A lease keeps each key with one goroutine at a time.
 func (mdw *ModelDirtyWorker) drain(ctx context.Context) (int, error) {
-	for i := 0; i < mdw.conf.OneNum; i++ {
-		if err := ctx.Err(); err != nil {
-			return 0, err
-		}
-		entry, err := mdw.redis.ClaimDirty(ctx, dirtyLease)
-		if err != nil {
-			return 0, err
-		}
-		if entry == nil {
-			return min(mdw.conf.NilWait, mdw.conf.ErrorWait), nil
-		}
-
-		// A bulk matched count cannot identify which documents were missed.
-		// Confirm only the key whose write is known to have succeeded.
-		err = mdw.apply(ctx, entry)
-		if ctx.Err() != nil {
-			return 0, ctx.Err()
-		}
-		// ErrModified means the document was deleted or the lease expired.
-		// Either way this worker no longer owns the task.
-		if err := mdw.finish(ctx, entry, err); err != nil && !errors.Is(err, redis.ErrModified) {
-			return 0, err
-		}
+	idle := min(mdw.conf.NilWait, mdw.conf.ErrorWait)
+	// Process one entry alone. After a Redis restart this loads the scripts
+	// once, where parallel NOSCRIPT replies would open the circuit breaker.
+	if ok, err := mdw.process(ctx); err != nil {
+		return 0, err
+	} else if !ok {
+		return idle, nil
 	}
-	return 0, nil
+
+	var (
+		taken atomic.Int64
+		more  atomic.Bool
+		fail  atomic.Pointer[error]
+		group = threading.NewRoutineGroup()
+	)
+	taken.Store(1)
+	for i := 0; i < min(mdw.conf.Concurrency, mdw.conf.OneNum); i++ {
+		group.Run(func() {
+			for ctx.Err() == nil && fail.Load() == nil {
+				if taken.Add(1) > int64(mdw.conf.OneNum) {
+					more.Store(true)
+					return
+				}
+				if ok, err := mdw.process(ctx); err != nil {
+					fail.CompareAndSwap(nil, &err)
+					return
+				} else if !ok {
+					return
+				}
+			}
+		})
+	}
+	group.Wait()
+
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if err := fail.Load(); err != nil {
+		return 0, *err
+	}
+	if more.Load() {
+		return 0, nil
+	}
+	return idle, nil
+}
+
+// process handles one entry. It returns false if none is ready.
+func (mdw *ModelDirtyWorker) process(ctx context.Context) (bool, error) {
+	entry, err := mdw.redis.ClaimDirty(ctx, dirtyLease)
+	if err != nil || entry == nil {
+		return false, err
+	}
+
+	// A bulk matched count cannot identify which documents were missed.
+	// Confirm only the key whose write is known to have succeeded.
+	err = mdw.apply(ctx, entry)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	// ErrModified means the document was deleted or the lease expired.
+	// Either way this worker no longer owns the task.
+	if err := mdw.finish(ctx, entry, err); err != nil && !errors.Is(err, redis.ErrModified) {
+		return false, err
+	}
+	return true, nil
 }
 
 func (mdw *ModelDirtyWorker) finish(ctx context.Context, entry *redis.DirtyEntry, cause error) error {

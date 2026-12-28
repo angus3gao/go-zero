@@ -173,3 +173,20 @@ func TestBreakerHook_ProcessPipelineHook(t *testing.T) {
 		assert.NotEqual(t, breaker.ErrServiceUnavailable, err)
 	})
 }
+
+func TestBreakerHook_connectionSetup(t *testing.T) {
+	hook := breakerHook{brk: breaker.NewBreaker()}
+	ctx := context.Background()
+	unsupported := errors.New("ERR unknown subcommand 'SETINFO'")
+	pipeline := hook.ProcessPipelineHook(func(context.Context, []red.Cmder) error {
+		return unsupported
+	})
+	for range 100 {
+		err := pipeline(ctx, []red.Cmder{red.NewStatusCmd(ctx, "client", "setinfo", "LIB-NAME", "x")})
+		assert.Equal(t, unsupported, err)
+	}
+	process := hook.ProcessHook(func(context.Context, red.Cmder) error { return nil })
+	for range 100 {
+		assert.NoError(t, process(ctx, red.NewStatusCmd(ctx, "ping")))
+	}
+}

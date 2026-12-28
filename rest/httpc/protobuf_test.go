@@ -54,3 +54,21 @@ func TestProtobufReadLimit(t *testing.T) {
 	require.ErrorAs(t, err, &limit)
 	require.Equal(t, int64(4), limit.Limit)
 }
+
+func TestProtobufRouteLimit(t *testing.T) {
+	const size = 9 << 20
+	body, err := gogo.Marshal(&types.BytesValue{Value: make([]byte, size)})
+	require.NoError(t, err)
+	parse := func(limit int64) (err error) {
+		r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
+		handler.MaxBytesHandler(limit)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			err = httpx.ParsePbBody(r, &wrapperspb.BytesValue{})
+		})).ServeHTTP(httptest.NewRecorder(), r)
+		return err
+	}
+	require.NoError(t, parse(10<<20))
+	// Without a route limit, the default still protects the server.
+	var tooLarge *http.MaxBytesError
+	require.ErrorAs(t, parse(0), &tooLarge)
+	require.Equal(t, int64(8<<20), tooLarge.Limit)
+}

@@ -11,6 +11,7 @@ import (
 	"github.com/gogo/protobuf/proto"
 	"github.com/zeromicro/go-zero/core/mapping"
 	"github.com/zeromicro/go-zero/core/validation"
+	"github.com/zeromicro/go-zero/rest/internal/bodylimit"
 	"github.com/zeromicro/go-zero/rest/internal/encoding"
 	"github.com/zeromicro/go-zero/rest/internal/header"
 	"github.com/zeromicro/go-zero/rest/pathvar"
@@ -126,12 +127,14 @@ func ParseJsonBody(r *http.Request, v any) error {
 }
 
 // ParsePbBody decodes a binary protobuf message, including chunked bodies.
+// The body may be as large as the route allows, or 8MB if the route sets no limit.
 func ParsePbBody(r *http.Request, v proto.Message) error {
 	if r.Body == nil {
 		return io.ErrUnexpectedEOF
 	}
 	defer r.Body.Close()
-	body, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxBodyLen))
+	limit := bodylimit.From(r.Context(), maxBodyLen)
+	body, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, limit))
 	if err != nil {
 		return fmt.Errorf("read protobuf body: %w", err)
 	}

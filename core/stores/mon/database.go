@@ -69,6 +69,10 @@ func (db *Database) Collection(collection string) Collection {
 	return coll.(Collection)
 }
 
+// CreateIndex creates an ascending index on fields. If MongoDB reports that the
+// index exists with different options, the existing index is kept and the
+// conflict is logged, so that it does not stop a service from starting. Any
+// other error is returned, including the conflicts of recent MongoDB versions.
 func (db *Database) CreateIndex(ctx context.Context, collection string, unique bool, fields ...string) error {
 	keys := bson.D{}
 	for _, field := range fields {
@@ -78,5 +82,10 @@ func (db *Database) CreateIndex(ctx context.Context, collection string, unique b
 		Keys:    keys,
 		Options: mongoOptions.Index().SetUnique(unique),
 	})
+	if err != nil && strings.Contains(err.Error(), "with different options") {
+		logx.WithContext(ctx).Errorf("index on %s.%s %v (unique: %t) was not applied, the existing index is kept: %v",
+			db.name, collection, fields, unique, err)
+		return nil
+	}
 	return err
 }

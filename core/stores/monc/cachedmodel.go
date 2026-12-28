@@ -3,6 +3,7 @@ package monc
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 
 	"github.com/zeromicro/go-zero/core/logx"
@@ -297,7 +298,7 @@ func (mm *Model) UpdateOneWithCacheDirty(ctx context.Context, key string, filter
 	}
 
 	var data bson.Raw
-	_, pipeline := update.(mongo.Pipeline)
+	pipeline := isPipeline(update)
 	operator := false
 	if !pipeline {
 		data, err = bson.Marshal(update)
@@ -332,6 +333,16 @@ func (mm *Model) UpdateOneWithCacheDirty(ctx context.Context, key string, filter
 		return err
 	}
 	return dirty.SetWithDirtyPayloadCtx(ctx, key, update, payload)
+}
+
+// isPipeline tells an aggregation pipeline from a document the way the driver
+// does: any slice that is not itself a document, such as []bson.D or bson.A.
+func isPipeline(update any) bool {
+	switch update.(type) {
+	case bson.D, bson.Raw, []byte, bson.Marshaler, bson.ValueMarshaler:
+		return false
+	}
+	return reflect.ValueOf(update).Kind() == reflect.Slice
 }
 
 // discardDirty drops the snapshot of a deleted document. The delete has already

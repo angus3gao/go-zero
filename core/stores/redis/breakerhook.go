@@ -35,6 +35,12 @@ func (h breakerHook) ProcessHook(next red.ProcessHook) red.ProcessHook {
 
 func (h breakerHook) ProcessPipelineHook(next red.ProcessPipelineHook) red.ProcessPipelineHook {
 	return func(ctx context.Context, cmds []red.Cmder) error {
+		// go-redis sends CLIENT SETINFO on each new connection and ignores the
+		// error of servers before Redis 7.2. It must not open the breaker.
+		if len(cmds) > 0 && cmds[0].Name() == "client" {
+			return next(ctx, cmds)
+		}
+
 		return h.brk.DoWithAcceptableCtx(ctx, func() error {
 			return next(ctx, cmds)
 		}, acceptable)

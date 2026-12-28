@@ -10,12 +10,14 @@ If the cache entry expires or is deleted while a snapshot is pending, reads retu
 
 ## Deployment
 
-- Use the same Redis node and prefix for the worker and producer. Run a worker for each cache node. On Redis Cluster use a prefix containing a nonempty hash tag such as `app:{users}`. Each prefix puts the queue and cache keys in one slot. Choose multiple tagged prefixes for independent shards. Changing a prefix changes the physical keys.
+- Use the same Redis node and prefix for the worker and producer. Run a worker for each cache node. On Redis Cluster use a prefix containing a nonempty hash tag such as `app:{users}`. Each prefix puts the queue and cache keys in one slot. Choose multiple tagged prefixes for independent shards. Changing a prefix changes the physical keys. See [the prefix notes](../redis/prefix.md).
 - Reserve `dirty:*` for internal keys. Use a Redis version supporting LPOS and KEEPTTL. Configure persistence and eviction for pending writes. The worker keeps a copy independent of cache expiry, but losing Redis data can still lose uncommitted writes.
 - During upgrade, pause producers and stop old workers before starting the new workers. Register legacy model pools with `AddModel`. The worker can read old queue entries of the form `cache:collection:objectID` or `cache:collection:field:value`. Reconcile old entries whose data expired or whose filters cannot be recovered, then resume with the new producers. Do not run legacy workers against new records.
 - For rollback, drain new records first. Check `dirty:set`, `dirty:leases` and `dirty:dead` as well as `dirty:queue`. An empty ready list alone does not mean every write succeeded.
 
 ## Recovery
+
+A worker writes up to `Concurrency` keys in parallel (10 by default). If a custom `ModelPoolPackage` is not safe for concurrent use, set it to 1.
 
 A worker claims a key for one minute and limits each database operation to 30 seconds. Acknowledgement checks both ownership and snapshot version. An interrupted write can be retried, so delivery is at least once. Database outages are retried without limit.
 
