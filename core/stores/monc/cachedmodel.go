@@ -92,6 +92,9 @@ func (mm *Model) DeleteOne(ctx context.Context, key string, filter any,
 		return 0, err
 	}
 
+	if val > 0 {
+		mm.discardDirty(ctx, key)
+	}
 	if err := mm.DelCache(ctx, key); err != nil {
 		return 0, err
 	}
@@ -126,6 +129,7 @@ func (mm *Model) FindOneAndDelete(ctx context.Context, key string, v, filter any
 		return err
 	}
 
+	mm.discardDirty(ctx, key)
 	return mm.DelCache(ctx, key)
 }
 
@@ -328,6 +332,16 @@ func (mm *Model) UpdateOneWithCacheDirty(ctx context.Context, key string, filter
 		return err
 	}
 	return dirty.SetWithDirtyPayloadCtx(ctx, key, update, payload)
+}
+
+// discardDirty drops the snapshot of a deleted document. The delete has already
+// happened, so only log failures: the worker gives up on the snapshot later.
+func (mm *Model) discardDirty(ctx context.Context, key string) {
+	if dirty, ok := mm.cache.(cache.DirtyCache); ok {
+		if err := dirty.DiscardDirty(ctx, key); err != nil {
+			logx.WithContext(ctx).Errorf("discard dirty snapshot for %q: %v", key, err)
+		}
+	}
 }
 
 // UpdateOneNoCache updates the first document that matches filter with update.

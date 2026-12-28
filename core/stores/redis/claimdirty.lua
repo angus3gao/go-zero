@@ -1,4 +1,4 @@
--- KEYS: dirty set, ready list, versions, payloads, leases, owners.
+-- KEYS: dirtyKeys (see dirty.go).
 -- Recover abandoned work even when new tasks arrive continuously.
 local now = tonumber(redis.call('TIME')[1])
 local expired = redis.call('ZRANGEBYSCORE', KEYS[5], '-inf', now, 'LIMIT', 0, 1)

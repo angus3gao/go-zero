@@ -124,3 +124,121 @@ func TestDirtyOperatorUpdate(t *testing.T) {
 	require.NoError(t, m.UpdateOneWithCacheDirty(t.Context(), "key", filter, update))
 	require.Empty(t, s.Keys())
 }
+
+func newDirtyFixture(t *testing.T) (*miniredis.Miniredis, *mon.MockCollection, *Model, *ModelDirtyWorker) {
+	s := miniredis.RunT(t)
+	r := redis.New(s.Addr(), redis.WithPrefix("app"))
+	coll := mon.NewMockCollection(gomock.NewController(t))
+	model := mustNewTestNodeModel(coll, r)
+	model.collection = "users"
+	worker := MustNewModelDirtyWorker(nil, r, ModelDirtyWorkerConf{MaxReject: 3})
+	worker.collection = func(string) mon.Collection { return coll }
+	return s, coll, model, worker
+}
+
+func TestDirtyDeleteDiscardsSnapshot(t *testing.T) {
+	s, coll, model, worker := newDirtyFixture(t)
+	ctx := t.Context()
+	filter := bson.M{"_id": 1}
+	write := func() {
+		require.NoError(t, model.UpdateOneWithCacheDirty(ctx, "k", filter, bson.M{"n": "a"}))
+	}
+	// A delete that matched nothing says nothing about the snapshot.
+	write()
+	coll.EXPECT().DeleteOne(gomock.Any(), gomock.Any()).Return(&mongo.DeleteResult{}, nil)
+	_, err := model.DeleteOne(ctx, "k", filter)
+	require.NoError(t, err)
+	require.True(t, s.Exists("app:dirty:set"))
+
+	coll.EXPECT().DeleteOne(gomock.Any(), gomock.Any()).Return(&mongo.DeleteResult{DeletedCount: 1}, nil).Times(2)
+	_, err = model.DeleteOne(ctx, "k", filter)
+	require.NoError(t, err)
+	require.Empty(t, s.Keys())
+
+	write()
+	coll.EXPECT().FindOneAndDelete(gomock.Any(), gomock.Any()).
+		Return(mongo.NewSingleResultFromDocument(bson.M{"n": "old"}, nil, nil), nil)
+	require.NoError(t, model.FindOneAndDelete(ctx, "k", &bson.M{}, filter))
+	require.Empty(t, s.Keys())
+
+	// Deleted while the worker is applying the snapshot.
+	write()
+	coll.EXPECT().UpdateOne(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(context.Context, any, any, ...any) (*mongo.UpdateResult, error) {
+			_, err := model.DeleteOne(ctx, "k", filter)
+			require.NoError(t, err)
+			return &mongo.UpdateResult{}, nil
+		})
+	_, err = worker.drain(ctx)
+	require.NoError(t, err)
+	require.Empty(t, s.Keys())
+}
+
+func TestDirtyRejectLimit(t *testing.T) {
+	duplicate := mongo.WriteException{WriteErrors: mongo.WriteErrors{{Code: 11000}}}
+	for _, test := range []struct {
+		name string
+		res  *mongo.UpdateResult
+		err  error
+		dead bool
+	}{
+		{"missing document", &mongo.UpdateResult{}, nil, true},
+		{"rejected write", nil, duplicate, true},
+		{"outage", nil, errors.New("connection refused"), false},
+		{"write concern", nil, mongo.WriteException{WriteConcernError: &mongo.WriteConcernError{}}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s, coll, model, worker := newDirtyFixture(t)
+			ctx := t.Context()
+			attempts := 0
+			coll.EXPECT().UpdateOne(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				func(context.Context, any, any, ...any) (*mongo.UpdateResult, error) {
+					attempts++
+					return test.res, test.err
+				}).AnyTimes()
+			require.NoError(t, model.UpdateOneWithCacheDirty(ctx, "k", bson.M{"_id": 1}, bson.M{"n": "a"}))
+			now := time.Now()
+			for i := 0; i < 6; i++ {
+				s.SetTime(now.Add(time.Duration(i) * time.Minute))
+				_, err := worker.drain(ctx)
+				require.NoError(t, err)
+			}
+			pending, err := worker.redis.IsDirty(ctx, "k")
+			require.NoError(t, err)
+			require.Equal(t, !test.dead, pending)
+			if test.dead {
+				require.Equal(t, 3, attempts)
+				require.Equal(t, []string{"app:dirty:dead"}, s.Keys())
+			} else {
+				require.Equal(t, 6, attempts)
+			}
+		})
+	}
+}
+
+func TestDirtyFlushDropsStaleCache(t *testing.T) {
+	_, coll, model, worker := newDirtyFixture(t)
+	ctx := t.Context()
+	filter := bson.M{"_id": 1}
+	stored := "old"
+	coll.EXPECT().FindOne(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(context.Context, any, ...any) (*mongo.SingleResult, error) {
+			return mongo.NewSingleResultFromDocument(bson.M{"n": stored}, nil, nil), nil
+		}).Times(2)
+	coll.EXPECT().UpdateOne(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(context.Context, any, any, ...any) (*mongo.UpdateResult, error) {
+			stored = "new"
+			return &mongo.UpdateResult{MatchedCount: 1}, nil
+		})
+	require.NoError(t, model.UpdateOneWithCacheDirty(ctx, "k", filter, bson.M{"n": "new"}))
+	require.NoError(t, model.DelCache(ctx, "k"))
+	read := func() string {
+		var doc struct{ N string }
+		require.NoError(t, model.FindOne(ctx, "k", &doc, filter))
+		return doc.N
+	}
+	require.Equal(t, "old", read())
+	_, err := worker.drain(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "new", read())
+}

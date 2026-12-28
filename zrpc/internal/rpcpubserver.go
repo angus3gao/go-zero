@@ -17,11 +17,7 @@ const (
 func NewRpcPubServer(etcd discov.EtcdConf, listenOn string,
 	opts ...ServerOption) (Server, error) {
 	pubListenOn := figureOutListenOn(listenOn)
-	pubInfo, err := discov.EncodePublishInfo(&discov.PublishInfo{
-		Addr:       pubListenOn,
-		ServerName: etcd.ServerName,
-	})
-
+	pubInfo, err := publishValue(etcd, pubListenOn)
 	if err != nil {
 		return nil, err
 	}
@@ -60,6 +56,17 @@ func (s keepAliveServer) Start(fn RegisterFn) error {
 	}
 
 	return s.Server.Start(fn)
+}
+
+func publishValue(etcd discov.EtcdConf, addr string) (string, error) {
+	if etcd.PlainAddr && etcd.ServerName == "" {
+		return addr, nil
+	}
+
+	return discov.EncodePublishInfo(&discov.PublishInfo{
+		Addr:       addr,
+		ServerName: etcd.ServerName,
+	})
 }
 
 func figureOutListenOn(listenOn string) string {

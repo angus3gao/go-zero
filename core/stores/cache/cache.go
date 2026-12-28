@@ -52,6 +52,8 @@ type (
 
 	// DirtyCache can persist a typed write record separately from a cache snapshot.
 	DirtyCache interface {
+		// DiscardDirty forgets the pending record of a deleted document.
+		DiscardDirty(ctx context.Context, key string) error
 		IsDirty(ctx context.Context, key string) (bool, error)
 		SetWithDirtyPayloadCtx(ctx context.Context, key string, val any, payload []byte) error
 	}
@@ -194,6 +196,14 @@ func (cc cacheCluster) dirtyNode(key string) (DirtyCache, error) {
 		return nil, errors.New("cache node does not support dirty payloads")
 	}
 	return node, nil
+}
+
+func (cc cacheCluster) DiscardDirty(ctx context.Context, key string) error {
+	node, err := cc.dirtyNode(key)
+	if err != nil {
+		return err
+	}
+	return node.DiscardDirty(ctx, key)
 }
 
 func (cc cacheCluster) IsDirty(ctx context.Context, key string) (bool, error) {

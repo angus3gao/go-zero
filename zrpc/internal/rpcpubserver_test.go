@@ -48,3 +48,19 @@ func TestFigureOutListenOn(t *testing.T) {
 		assert.Equal(t, test.expect, val)
 	}
 }
+
+func TestPublishValue(t *testing.T) {
+	const addr = "10.0.0.1:8080"
+	for _, test := range []struct {
+		conf   discov.EtcdConf
+		expect string
+	}{
+		{discov.EtcdConf{}, `{"Addr":"10.0.0.1:8080","ServerName":""}`},
+		{discov.EtcdConf{PlainAddr: true}, addr},
+		{discov.EtcdConf{PlainAddr: true, ServerName: "node"}, `{"Addr":"10.0.0.1:8080","ServerName":"node"}`},
+	} {
+		val, err := publishValue(test.conf, addr)
+		assert.NoError(t, err)
+		assert.Equal(t, test.expect, val)
+	}
+}

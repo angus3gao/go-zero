@@ -81,3 +81,70 @@ func TestDirtyLegacyOrphan(t *testing.T) {
 	require.Equal(t, "v", task.Payload)
 	require.NoError(t, r.FinishDirty(ctx, task, 0))
 }
+
+func TestDirtyDiscard(t *testing.T) {
+	s := miniredis.RunT(t)
+	r := New(s.Addr(), WithPrefix("app"))
+	ctx := t.Context()
+	// Still queued.
+	require.NoError(t, r.SetAndMarkDirty(ctx, "k", "v", 60))
+	require.NoError(t, r.DiscardDirty(ctx, "k"))
+	require.Equal(t, []string{"app:k"}, s.Keys())
+	// Claimed by a worker.
+	require.NoError(t, r.SetAndMarkDirty(ctx, "k", "v", 60))
+	task, err := r.ClaimDirty(ctx, time.Minute)
+	require.NoError(t, err)
+	require.NoError(t, r.DiscardDirty(ctx, "k"))
+	require.ErrorIs(t, r.FinishDirty(ctx, task, time.Second), ErrModified)
+	require.Equal(t, []string{"app:k"}, s.Keys())
+	// A cluster without a hash tag cannot hold dirty writes.
+	require.NoError(t, New("", Cluster()).DiscardDirty(ctx, "k"))
+}
+
+func TestDirtyDeadLetter(t *testing.T) {
+	s := miniredis.RunT(t)
+	r := New(s.Addr(), WithPrefix("app"))
+	ctx := t.Context()
+	reject := func() bool {
+		task, err := r.ClaimDirty(ctx, time.Minute)
+		require.NoError(t, err)
+		require.NotNil(t, task)
+		require.Equal(t, "a\nb", task.Payload)
+		require.True(t, task.Custom)
+		dead, err := r.RejectDirty(ctx, task, time.Second, 1)
+		require.NoError(t, err)
+		return dead
+	}
+	require.NoError(t, r.SetAndMarkDirtyWithPayload(ctx, "k", "v", 60, []byte("a\nb")))
+	require.ErrorIs(t, r.RetryDeadDirty(ctx, "k"), Nil)
+	require.True(t, reject())
+	require.Equal(t, []string{"app:dirty:dead"}, s.Keys())
+	require.NoError(t, r.RetryDeadDirty(ctx, "k"))
+	require.True(t, reject())
+	// A new snapshot replaces the dead letter.
+	require.NoError(t, r.SetAndMarkDirty(ctx, "k", "v2", 60))
+	require.False(t, s.Exists("app:dirty:dead"))
+	require.ErrorIs(t, r.RetryDeadDirty(ctx, "k"), Nil)
+}
+
+func TestDirtyDeadLetterLegacy(t *testing.T) {
+	s := miniredis.RunT(t)
+	r := New(s.Addr())
+	ctx := t.Context()
+	require.NoError(t, s.Set("k", "v"))
+	_, err := r.Lpush("dirty:queue", "k")
+	require.NoError(t, err)
+	task, err := r.ClaimDirty(ctx, time.Minute)
+	require.NoError(t, err)
+	// The claimed copy survives expiry of the only cached value.
+	s.Del("k")
+	dead, err := r.RejectDirty(ctx, task, time.Second, 1)
+	require.NoError(t, err)
+	require.True(t, dead)
+	require.NoError(t, r.RetryDeadDirty(ctx, "k"))
+	task, err = r.ClaimDirty(ctx, time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, "v", task.Payload)
+	require.NoError(t, r.FinishDirty(ctx, task, 0))
+	require.Empty(t, s.Keys())
+}

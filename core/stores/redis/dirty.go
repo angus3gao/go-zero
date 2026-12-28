@@ -10,7 +10,23 @@ import (
 	"github.com/google/uuid"
 )
 
-var dirtyKeys = []string{"dirty:set", "dirty:queue", "dirty:versions", "dirty:payloads", "dirty:leases", "dirty:owners"}
+// dirtyKeys are passed to every dirty script in this order, followed by the
+// cache key where one is needed. The scripts refer to them by position.
+var dirtyKeys = []string{
+	"dirty:set",      // 1: keys with a pending or in-flight snapshot
+	"dirty:queue",    // 2: keys ready to be claimed
+	"dirty:versions", // 3: key -> snapshot version
+	"dirty:payloads", // 4: key -> snapshot
+	"dirty:leases",   // 5: key -> lease or retry deadline
+	"dirty:owners",   // 6: key -> current lease owner
+	"dirty:attempts", // 7: key -> rejected attempts
+	"dirty:digests",  // 8: key -> SHA1 of the cache value written with the snapshot
+	"dirty:dead",     // 9: key -> version and snapshot given up on
+}
+
+func dirtyKeysWith(key string) []string {
+	return append(dirtyKeys[:len(dirtyKeys):len(dirtyKeys)], key)
+}
 
 // DirtyEntry is a leased snapshot. Key is logical, without Redis.Prefix.
 type DirtyEntry struct {
@@ -62,7 +78,6 @@ func (r *Redis) markDirty(ctx context.Context, key, value string, ttl any, paylo
 	if err := r.checkDirtySlot(); err != nil {
 		return err
 	}
-	keys := append(dirtyKeys[:5:5], key)
 	version := uuid.NewString()
 	if payload != nil {
 		version = "custom:" + version
@@ -71,7 +86,7 @@ func (r *Redis) markDirty(ctx context.Context, key, value string, ttl any, paylo
 	if payload != nil {
 		args = append(args, payload)
 	}
-	n, err := r.runScriptCtx(ctx, markDirtyScript, keys, args...).Int()
+	n, err := r.runScriptCtx(ctx, markDirtyScript, dirtyKeysWith(key), args...).Int()
 	if err == nil && n == 0 {
 		return Nil
 	}
@@ -118,10 +133,46 @@ func (r *Redis) ClaimDirty(ctx context.Context, lease time.Duration) (*DirtyEntr
 // FinishDirty acknowledges this version only. A positive retry delay keeps
 // the task leased for a later attempt. A stale owner cannot acknowledge it.
 func (r *Redis) FinishDirty(ctx context.Context, entry *DirtyEntry, retry time.Duration) error {
-	if entry == nil || entry.owner == "" || retry < 0 {
-		return errors.New("redis: invalid dirty acknowledgement")
+	_, err := r.finishDirty(ctx, entry, retry, 0)
+	return err
+}
+
+// RejectDirty records an attempt that cannot succeed without outside changes.
+// The task is retried after the delay, or moved to dirty:dead once maxAttempts
+// is reached. It reports whether the task was moved.
+func (r *Redis) RejectDirty(ctx context.Context, entry *DirtyEntry, retry time.Duration, maxAttempts int) (bool, error) {
+	if retry <= 0 || maxAttempts <= 0 {
+		return false, errors.New("redis: dirty rejection requires a delay and an attempt limit")
 	}
-	keys := append(dirtyKeys, entry.Key)
+	return r.finishDirty(ctx, entry, retry, maxAttempts)
+}
+
+// DiscardDirty forgets any snapshot or dead letter of a deleted document.
+func (r *Redis) DiscardDirty(ctx context.Context, key string) error {
+	if r.checkDirtySlot() != nil {
+		// Dirty writes are impossible with this layout, so nothing is pending.
+		return nil
+	}
+	return r.runScriptCtx(ctx, discardDirtyScript, dirtyKeysWith(key)).Err
+}
+
+// RetryDeadDirty queues a dead letter again. It returns Nil if the key has no
+// dead letter or a newer snapshot is pending.
+func (r *Redis) RetryDeadDirty(ctx context.Context, key string) error {
+	if err := r.checkDirtySlot(); err != nil {
+		return err
+	}
+	n, err := r.runScriptCtx(ctx, retryDeadDirtyScript, dirtyKeysWith(key), uuid.NewString()).Int()
+	if err == nil && n == 0 {
+		return Nil
+	}
+	return err
+}
+
+func (r *Redis) finishDirty(ctx context.Context, entry *DirtyEntry, retry time.Duration, maxAttempts int) (bool, error) {
+	if entry == nil || entry.owner == "" || retry < 0 {
+		return false, errors.New("redis: invalid dirty acknowledgement")
+	}
 	var delay any = ""
 	if retry > 0 {
 		delay = max(1, int64(retry/time.Second))
@@ -130,9 +181,10 @@ func (r *Redis) FinishDirty(ctx context.Context, entry *DirtyEntry, retry time.D
 	if entry.version == "" {
 		legacy = entry.Payload
 	}
-	n, err := r.runScriptCtx(ctx, finishDirtyScript, keys, entry.owner, entry.version, delay, legacy).Int()
+	n, err := r.runScriptCtx(ctx, finishDirtyScript, dirtyKeysWith(entry.Key),
+		entry.owner, entry.version, delay, legacy, maxAttempts).Int()
 	if err == nil && n == 0 {
-		return ErrModified
+		return false, ErrModified
 	}
-	return err
+	return n == 2, err
 }

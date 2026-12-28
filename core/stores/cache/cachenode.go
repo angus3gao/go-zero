@@ -134,6 +134,10 @@ func (c cacheNode) SetWithExpireCtx(ctx context.Context, key string, val any,
 	return c.rds.SetexCtx(ctx, key, string(data), int(math.Ceil(expire.Seconds())))
 }
 
+func (c cacheNode) DiscardDirty(ctx context.Context, key string) error {
+	return c.rds.DiscardDirty(ctx, key)
+}
+
 func (c cacheNode) IsDirty(ctx context.Context, key string) (bool, error) {
 	return c.rds.IsDirty(ctx, key)
 }

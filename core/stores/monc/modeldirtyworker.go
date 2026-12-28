@@ -14,6 +14,7 @@ import (
 	"github.com/zeromicro/go-zero/core/stores/mon"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
 // Bound each individual write well inside the Redis lease.
@@ -29,6 +30,7 @@ type (
 		ErrorWait int `json:",default=10"`  // retry delay, seconds
 		NilWait   int `json:",default=30"`  // idle delay, seconds
 		OneNum    int `json:",default=100"` // maximum entries per pass
+		MaxReject int `json:",default=10"`  // rejected attempts before a snapshot becomes a dead letter
 	}
 
 	// Use BSON for persistence. JSON is only the cache representation.
@@ -37,6 +39,9 @@ type (
 		Filter     bson.Raw
 		Data       bson.Raw
 	}
+
+	// invalidSnapshotError marks a record that no retry can decode.
+	invalidSnapshotError struct{ error }
 
 	ModelDirtyWorker struct {
 		collection func(string) mon.Collection
@@ -55,6 +60,9 @@ func MustNewModelDirtyWorker(mongo *mon.Database, redis *redis.Redis, conf Model
 	}
 	if conf.OneNum <= 0 {
 		conf.OneNum = 100
+	}
+	if conf.MaxReject <= 0 {
+		conf.MaxReject = 10
 	}
 
 	return &ModelDirtyWorker{collection: mongo.Collection, redis: redis, conf: conf}
@@ -100,36 +108,60 @@ func (mdw *ModelDirtyWorker) drain(ctx context.Context) (int, error) {
 
 		// A bulk matched count cannot identify which documents were missed.
 		// Confirm only the key whose write is known to have succeeded.
-		var retry time.Duration
-		if err := mdw.apply(ctx, entry); err != nil {
-			if ctx.Err() != nil {
-				return 0, ctx.Err()
-			}
-			logx.Errorf("dirty write failed for %q: %v", entry.Key, err)
-			retry = time.Duration(mdw.conf.ErrorWait) * time.Second
+		err = mdw.apply(ctx, entry)
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
 		}
-		if err := mdw.redis.FinishDirty(ctx, entry, retry); err != nil {
+		// ErrModified means the document was deleted or the lease expired.
+		// Either way this worker no longer owns the task.
+		if err := mdw.finish(ctx, entry, err); err != nil && !errors.Is(err, redis.ErrModified) {
 			return 0, err
 		}
 	}
 	return 0, nil
 }
 
-func (mdw *ModelDirtyWorker) apply(ctx context.Context, entry *redis.DirtyEntry) error {
-	var snapshot dirtySnapshot
-	if entry.Custom {
-		if err := bson.Unmarshal([]byte(entry.Payload), &snapshot); err != nil {
-			return err
-		}
-	} else {
-		var err error
-		snapshot, err = mdw.legacySnapshot(entry.Key, entry.Payload)
-		if err != nil {
-			return err
-		}
+func (mdw *ModelDirtyWorker) finish(ctx context.Context, entry *redis.DirtyEntry, cause error) error {
+	if cause == nil {
+		return mdw.redis.FinishDirty(ctx, entry, 0)
 	}
-	if snapshot.Collection == "" || len(snapshot.Filter) <= 5 || len(snapshot.Data) <= 5 {
-		return errors.New("incomplete dirty snapshot")
+	logx.Errorf("dirty write failed for %q: %v", entry.Key, cause)
+	retry := time.Duration(mdw.conf.ErrorWait) * time.Second
+	if !rejected(cause) {
+		return mdw.redis.FinishDirty(ctx, entry, retry)
+	}
+	dead, err := mdw.redis.RejectDirty(ctx, entry, retry, mdw.conf.MaxReject)
+	if dead {
+		logx.Errorf("dirty snapshot for %q moved to dirty:dead after %d rejected attempts", entry.Key, mdw.conf.MaxReject)
+	}
+	return err
+}
+
+// rejected tells a snapshot that MongoDB cannot apply from an outage. Outages
+// are retried without limit, so that they never turn writes into dead letters.
+func rejected(err error) bool {
+	var invalid invalidSnapshotError
+	var write mongo.WriteException
+	return errors.Is(err, ErrNotFound) || errors.As(err, &invalid) ||
+		errors.As(err, &write) && len(write.WriteErrors) > 0
+}
+
+func (mdw *ModelDirtyWorker) decode(entry *redis.DirtyEntry) (snapshot dirtySnapshot, err error) {
+	if entry.Custom {
+		err = bson.Unmarshal([]byte(entry.Payload), &snapshot)
+	} else {
+		snapshot, err = mdw.legacySnapshot(entry.Key, entry.Payload)
+	}
+	if err == nil && (snapshot.Collection == "" || len(snapshot.Filter) <= 5 || len(snapshot.Data) <= 5) {
+		err = errors.New("incomplete dirty snapshot")
+	}
+	return snapshot, err
+}
+
+func (mdw *ModelDirtyWorker) apply(ctx context.Context, entry *redis.DirtyEntry) error {
+	snapshot, err := mdw.decode(entry)
+	if err != nil {
+		return invalidSnapshotError{err}
 	}
 	ctx, cancel := context.WithTimeout(ctx, dirtyLease/2)
 	defer cancel()

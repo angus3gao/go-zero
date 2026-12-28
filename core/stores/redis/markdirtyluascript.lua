@@ -1,6 +1,6 @@
 -- Keep the latest snapshot until acknowledged, independently of the cache TTL.
--- KEYS: dirty set, ready list, versions, payloads, leases, cache key.
-local key = KEYS[6]
+-- KEYS: dirtyKeys (see dirty.go), cache key.
+local key = KEYS[10]
 local value = ARGV[2]
 if ARGV[3] == '' then
     value = redis.call('GET', key)
@@ -10,6 +10,10 @@ else
 end
 local first = redis.call('HSET', KEYS[3], key, ARGV[1])
 redis.call('HSET', KEYS[4], key, ARGV[4] or value)
+redis.call('HSET', KEYS[8], key, redis.sha1hex(value))
+-- A new snapshot supersedes earlier failures and any dead letter.
+redis.call('HDEL', KEYS[7], key)
+redis.call('HDEL', KEYS[9], key)
 local added = redis.call('SADD', KEYS[1], key)
 -- A crashed legacy worker could leave a set member without a queued task.
 -- Only scan the list when upgrading one of these unversioned members.

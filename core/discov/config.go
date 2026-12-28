@@ -11,10 +11,13 @@ var (
 
 // EtcdConf is the config item with the given key on etcd.
 type EtcdConf struct {
-	Hosts              []string
-	Key                string
-	ID                 int64  `json:",optional"`
-	ServerName         string `json:",optional"`
+	Hosts      []string
+	Key        string
+	ID         int64  `json:",optional"`
+	ServerName string `json:",optional"`
+	// PlainAddr registers a bare host:port instead of JSON when ServerName is
+	// empty. Enable it only once no consumer requires JSON. See registration.md.
+	PlainAddr          bool   `json:",optional"`
 	User               string `json:",optional"`
 	Pass               string `json:",optional"`
 	CertFile           string `json:",optional"`

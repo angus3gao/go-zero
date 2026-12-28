@@ -32,4 +32,12 @@ var (
 	//go:embed finishdirty.lua
 	finishDirtyLua    string
 	finishDirtyScript = NewScript(finishDirtyLua)
+
+	//go:embed discarddirty.lua
+	discardDirtyLua    string
+	discardDirtyScript = NewScript(discardDirtyLua)
+
+	//go:embed retrydeaddirty.lua
+	retryDeadDirtyLua    string
+	retryDeadDirtyScript = NewScript(retryDeadDirtyLua)
 )

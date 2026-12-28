@@ -2,6 +2,7 @@ package discov
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"os"
@@ -467,12 +468,16 @@ func TestPublishInfoCompatibility(t *testing.T) {
 	for _, info := range []PublishInfo{{Addr: "localhost:8080"}, {Addr: "[::1]:9090", ServerName: "node"}} {
 		val, err := EncodePublishInfo(&info)
 		assert.NoError(t, err)
-		if info.ServerName == "" {
-			assert.Equal(t, info.Addr, val)
-		}
+		// Consumers released before plain address support only parse JSON.
+		var old PublishInfo
+		assert.NoError(t, json.Unmarshal([]byte(val), &old))
+		assert.Equal(t, info, old)
 		got, err := DecodePublishInfo(val)
 		assert.NoError(t, err)
 		assert.Equal(t, &info, got)
+		got, err = DecodePublishInfo(info.Addr)
+		assert.NoError(t, err)
+		assert.Equal(t, info.Addr, got.Addr)
 	}
 	for _, bad := range []string{"", "{}", "null", "broken", "host:0", "host:65536", "bad host:80"} {
 		_, err := DecodePublishInfo(bad)

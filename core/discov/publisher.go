@@ -215,13 +215,11 @@ func (p *Publisher) revoke(cli internal.EtcdClient) {
 	}
 }
 
-// EncodePublishInfo keeps plain addresses readable by legacy clients.
+// EncodePublishInfo encodes info as JSON, the only format that consumers
+// predating DecodePublishInfo's plain address support can read.
 func EncodePublishInfo(info *PublishInfo) (string, error) {
 	if info == nil {
 		return "", fmt.Errorf("missing publish info")
-	}
-	if info.ServerName == "" {
-		return info.Addr, nil
 	}
 	buf, err := json.Marshal(info)
 	return string(buf), err
