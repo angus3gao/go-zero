@@ -25,8 +25,10 @@ var (
 	disableStat uint32
 	logLevel    uint32
 	options     logOptions
-	writer      = new(atomicWriter)
-	setupOnce   sync.Once
+	// Package functions delegate to richLogger with one extra caller frame.
+	packageLogger = richLogger{callerSkip: 1}
+	writer        = new(atomicWriter)
+	setupOnce     sync.Once
 )
 
 type (
@@ -135,6 +137,56 @@ func Disable() {
 // DisableStat disables the stat logs.
 func DisableStat() {
 	atomic.StoreUint32(&disableStat, 1)
+}
+
+// Warning logs a message at warning level.
+func Warning(v ...any) {
+	packageLogger.Warning(v...)
+}
+
+// Warningf logs a formatted message at warning level.
+func Warningf(format string, v ...any) {
+	packageLogger.Warningf(format, v...)
+}
+
+// Warningfn evaluates fn only when warning logging is enabled.
+func Warningfn(fn func() any) {
+	packageLogger.Warningfn(fn)
+}
+
+// Warningv logs a value at warning level.
+func Warningv(v any) {
+	packageLogger.Warningv(v)
+}
+
+// Warningw logs a message with fields at warning level.
+func Warningw(msg string, fields ...LogField) {
+	packageLogger.Warningw(msg, fields...)
+}
+
+// Neces records essential information even at the error threshold.
+func Neces(v ...any) {
+	packageLogger.Neces(v...)
+}
+
+// Necesf records formatted essential information.
+func Necesf(format string, v ...any) {
+	packageLogger.Necesf(format, v...)
+}
+
+// Necesfn evaluates fn only when the neces level is enabled.
+func Necesfn(fn func() any) {
+	packageLogger.Necesfn(fn)
+}
+
+// Necesv records an essential value.
+func Necesv(v any) {
+	packageLogger.Necesv(v)
+}
+
+// Necesw records essential information with structured fields.
+func Necesw(msg string, fields ...LogField) {
+	packageLogger.Necesw(msg, fields...)
 }
 
 // Error writes v into error log.
@@ -540,8 +592,12 @@ func setupLogLevel(level string) {
 		SetLevel(DebugLevel)
 	case levelInfo:
 		SetLevel(InfoLevel)
+	case levelWarning, "warn":
+		SetLevel(WarningLevel)
 	case levelError:
 		SetLevel(ErrorLevel)
+	case levelNeces:
+		SetLevel(NecesLevel)
 	case levelSevere:
 		SetLevel(SevereLevel)
 	}

@@ -11,9 +11,13 @@ const (
 	DebugLevel uint32 = iota
 	// InfoLevel does not include debugs
 	InfoLevel
+	// WarningLevel includes warnings and higher levels.
+	WarningLevel
 	// ErrorLevel includes errors, slows, stacks
 	ErrorLevel
-	// SevereLevel only log severe messages
+	// NecesLevel keeps essential information and severe messages.
+	NecesLevel
+	// SevereLevel only logs severe messages.
 	SevereLevel
 	// disableLevel doesn't log any messages
 	disableLevel = 0xff
@@ -38,14 +42,16 @@ const (
 	fileMode   = "file"
 	volumeMode = "volume"
 
-	levelAlert  = "alert"
-	levelInfo   = "info"
-	levelError  = "error"
-	levelSevere = "severe"
-	levelFatal  = "fatal"
-	levelSlow   = "slow"
-	levelStat   = "stat"
-	levelDebug  = "debug"
+	levelAlert   = "alert"
+	levelInfo    = "info"
+	levelWarning = "warning"
+	levelError   = "error"
+	levelNeces   = "neces"
+	levelSevere  = "severe"
+	levelFatal   = "fatal"
+	levelSlow    = "slow"
+	levelStat    = "stat"
+	levelDebug   = "debug"
 
 	backupFileDelimiter = "-"
 	nilAngleString      = "<nil>"

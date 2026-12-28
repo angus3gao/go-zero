@@ -13,7 +13,7 @@ type LogConf struct {
 	Encoding            string              `json:",default=json,options=[json,plain]"`
 	TimeFormat          string              `json:",optional"`
 	Path                string              `json:",default=logs"`
-	Level               string              `json:",default=info,options=[info,error,severe]"`
+	Level               string              `json:",default=info,options=[debug,info,warning,warn,error,neces,severe]"`
 	Compress            bool                `json:",optional"`
 	KeepDays            int                 `json:",optional"`
 	StackCooldownMillis int                 `json:",default=100"`
@@ -33,10 +33,10 @@ type LogConf struct {
   - `plain`模式用纯文本写日志，并带有终端颜色显示
 - `TimeFormat`：自定义时间格式，可选。默认是 `2006-01-02T15:04:05.000Z07:00`
 - `Path`：设置日志路径，默认为 `logs`
-- `Level`: 用于过滤日志的日志级别。默认为 `info`
-  - `info`，所有日志都被写入
-  - `error`, `info` 的日志被丢弃
-  - `severe`, `info` 和 `error` 日志被丢弃，只有 `severe` 日志被写入
+- `Level` 指定最低日志级别，默认为 `info`。级别从低到高依次为 `debug` < `info` < `warning` < `error` < `neces` < `severe`。
+  - `warn` 是 `warning` 的配置别名。内置文件输出将警告和必要信息都写入 `access.log`。
+  - `Neces` 用于记录服务启动、配置生效等必要信息。它使用标准输出或访问日志，级别设为 `error` 时仍会输出，设为 `severe` 时会被过滤。
+  - 调用 `SetLevel` 时请使用命名常量。新增级别后，`ErrorLevel` 和 `SevereLevel` 的数值已变更。
 - `Compress`: 是否压缩日志文件，只在 `file` 模式下工作
 - `KeepDays`：日志文件被保留多少天，在给定的天数之后，过期的文件将被自动删除。对 `console` 模式没有影响
 - `StackCooldownMillis`：多少毫秒后再次写入堆栈跟踪。用来避免堆栈跟踪日志过多
@@ -50,7 +50,22 @@ type LogConf struct {
 ## 打印日志方法
 
 ```go
+logx.Warningf("retry attempt %d", attempt)
+logc.Necesw(ctx, "service started", logx.Field("node", node))
+```
+
+```go
 type Logger interface {
+	Warning(...any)
+	Warningf(string, ...any)
+	Warningfn(func() any)
+	Warningv(any)
+	Warningw(string, ...LogField)
+	Neces(...any)
+	Necesf(string, ...any)
+	Necesfn(func() any)
+	Necesv(any)
+	Necesw(string, ...LogField)
 	// Error logs a message at error level.
 	Error(...any)
 	// Errorf logs a message at error level.
@@ -82,10 +97,10 @@ type Logger interface {
 }
 ```
 
-- `Error`, `Info`, `Slow`: 将任何类型的信息写进日志，使用 `fmt.Sprint(...)` 来转换为 `string`
-- `Errorf`, `Infof`, `Slowf`: 将指定格式的信息写入日志
-- `Errorv`, `Infov`, `Slowv`: 将任何类型的信息写入日志，用 `json marshal` 编码
-- `Errorw`, `Infow`, `Sloww`: 写日志，并带上给定的 `key:value` 字段
+- `Info`, `Warning`, `Error`, `Neces`, `Slow`: 将任何类型的信息写进日志，使用 `fmt.Sprint(...)` 来转换为 `string`
+- `Infof`, `Warningf`, `Errorf`, `Necesf`, `Slowf`: 将指定格式的信息写入日志
+- `Infov`, `Warningv`, `Errorv`, `Necesv`, `Slowv`: 将任何类型的信息写入日志，用 `json marshal` 编码
+- `Infow`, `Warningw`, `Errorw`, `Necesw`, `Sloww`: 写日志，并带上给定的 `key:value` 字段
 - `WithContext`：将给定的 ctx 注入日志信息，例如用于记录 `trace-id`和`span-id`
 - `WithDuration`: 将指定的时间写入日志信息中，字段名为 `duration`
 

@@ -54,6 +54,56 @@ func Debugw(ctx context.Context, msg string, fields ...LogField) {
 	getLogger(ctx).Debugw(msg, fields...)
 }
 
+// Warning logs a message at warning level.
+func Warning(ctx context.Context, v ...any) {
+	getLogger(ctx).Warning(v...)
+}
+
+// Warningf logs a formatted message at warning level.
+func Warningf(ctx context.Context, format string, v ...any) {
+	getLogger(ctx).Warningf(format, v...)
+}
+
+// Warningfn evaluates fn only when warning logging is enabled.
+func Warningfn(ctx context.Context, fn func() any) {
+	getLogger(ctx).Warningfn(fn)
+}
+
+// Warningv logs a value at warning level.
+func Warningv(ctx context.Context, v any) {
+	getLogger(ctx).Warningv(v)
+}
+
+// Warningw logs a message with fields at warning level.
+func Warningw(ctx context.Context, msg string, fields ...LogField) {
+	getLogger(ctx).Warningw(msg, fields...)
+}
+
+// Neces records essential information even at the error threshold.
+func Neces(ctx context.Context, v ...any) {
+	getLogger(ctx).Neces(v...)
+}
+
+// Necesf records formatted essential information.
+func Necesf(ctx context.Context, format string, v ...any) {
+	getLogger(ctx).Necesf(format, v...)
+}
+
+// Necesfn evaluates fn only when the neces level is enabled.
+func Necesfn(ctx context.Context, fn func() any) {
+	getLogger(ctx).Necesfn(fn)
+}
+
+// Necesv records an essential value.
+func Necesv(ctx context.Context, v any) {
+	getLogger(ctx).Necesv(v)
+}
+
+// Necesw records essential information with structured fields.
+func Necesw(ctx context.Context, msg string, fields ...LogField) {
+	getLogger(ctx).Necesw(msg, fields...)
+}
+
 // Error writes v into error log.
 func Error(ctx context.Context, v ...any) {
 	getLogger(ctx).Error(v...)

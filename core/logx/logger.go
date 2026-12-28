@@ -17,6 +17,26 @@ type Logger interface {
 	Debugv(any)
 	// Debugw logs a message at debug level.
 	Debugw(string, ...LogField)
+	// Warning logs a message at warning level.
+	Warning(...any)
+	// Warningf logs a formatted message at warning level.
+	Warningf(string, ...any)
+	// Warningfn evaluates fn only when warning logging is enabled.
+	Warningfn(func() any)
+	// Warningv logs a value at warning level.
+	Warningv(any)
+	// Warningw logs a message with fields at warning level.
+	Warningw(string, ...LogField)
+	// Neces records essential information even at the error threshold.
+	Neces(...any)
+	// Necesf records formatted essential information.
+	Necesf(string, ...any)
+	// Necesfn evaluates fn only when the neces level is enabled.
+	Necesfn(func() any)
+	// Necesv records an essential value.
+	Necesv(any)
+	// Necesw records essential information with structured fields.
+	Necesw(string, ...LogField)
 	// Error logs a message at error level.
 	Error(...any)
 	// Errorf logs a message at error level.

@@ -19,7 +19,7 @@ type (
 		// Path represents the log file path, default is `logs`.
 		Path string `json:",default=logs"`
 		// Level represents the log level, default is `info`.
-		Level string `json:",default=info,options=[debug,info,error,severe]"`
+		Level string `json:",default=info,options=[debug,info,warning,warn,error,neces,severe]"`
 		// MaxContentLength represents the max content bytes, default is no limit.
 		MaxContentLength uint32 `json:",optional"`
 		// Compress represents whether to compress the log file, default is `false`.

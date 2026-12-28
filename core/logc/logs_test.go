@@ -211,3 +211,21 @@ func getFileLine() (string, int) {
 
 	return short, line
 }
+
+func TestWarningNecesContext(t *testing.T) {
+	buf := logtest.NewCollector(t)
+	ctx := logx.ContextWithFields(t.Context(), Field("request", "r1"))
+	file, line := getFileLine()
+	Warningw(ctx, "retry", Field("job", "sync"))
+	assert.Contains(t, buf.String(), fmt.Sprintf("%s:%d", file, line+1))
+	assert.Contains(t, buf.String(), `"level":"warning"`)
+	assert.Contains(t, buf.String(), `"request":"r1"`)
+	assert.Contains(t, buf.String(), `"job":"sync"`)
+	buf.Reset()
+	file, line = getFileLine()
+	Necesf(ctx, "db %s", "ready", logx.NewLogFields(Field("node", "db1")))
+	assert.Contains(t, buf.String(), fmt.Sprintf("%s:%d", file, line+1))
+	assert.Contains(t, buf.String(), `"level":"neces"`)
+	assert.Contains(t, buf.String(), `"content":"db ready"`)
+	assert.Contains(t, buf.String(), `"node":"db1"`)
+}

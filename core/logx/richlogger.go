@@ -75,6 +75,76 @@ func (l *richLogger) Debugw(msg string, fields ...LogField) {
 	}
 }
 
+func (l *richLogger) Warning(v ...any) {
+	if shallLog(WarningLevel) {
+		l.warning(fmt.Sprint(v...))
+	}
+}
+
+func (l *richLogger) Warningf(format string, v ...any) {
+	if shallLog(WarningLevel) {
+		args, fields := ParseFields(v...)
+		if fields == nil {
+			l.warning(fmt.Sprintf(format, args...))
+		} else {
+			l.warning(fmt.Sprintf(format, args...), fields.GetFields()...)
+		}
+	}
+}
+
+func (l *richLogger) Warningfn(fn func() any) {
+	if shallLog(WarningLevel) {
+		l.warning(fn())
+	}
+}
+
+func (l *richLogger) Warningv(v any) {
+	if shallLog(WarningLevel) {
+		l.warning(v)
+	}
+}
+
+func (l *richLogger) Warningw(msg string, fields ...LogField) {
+	if shallLog(WarningLevel) {
+		l.warning(msg, fields...)
+	}
+}
+
+func (l *richLogger) Neces(v ...any) {
+	if shallLog(NecesLevel) {
+		l.neces(fmt.Sprint(v...))
+	}
+}
+
+func (l *richLogger) Necesf(format string, v ...any) {
+	if shallLog(NecesLevel) {
+		args, fields := ParseFields(v...)
+		if fields == nil {
+			l.neces(fmt.Sprintf(format, args...))
+		} else {
+			l.neces(fmt.Sprintf(format, args...), fields.GetFields()...)
+		}
+	}
+}
+
+func (l *richLogger) Necesfn(fn func() any) {
+	if shallLog(NecesLevel) {
+		l.neces(fn())
+	}
+}
+
+func (l *richLogger) Necesv(v any) {
+	if shallLog(NecesLevel) {
+		l.neces(v)
+	}
+}
+
+func (l *richLogger) Necesw(msg string, fields ...LogField) {
+	if shallLog(NecesLevel) {
+		l.neces(msg, fields...)
+	}
+}
+
 func (l *richLogger) Error(v ...any) {
 	if shallLog(ErrorLevel) {
 		l.err(fmt.Sprint(v...))
@@ -258,6 +328,14 @@ func (l *richLogger) debug(v any, fields ...LogField) {
 	if shallLog(DebugLevel) {
 		getWriter().Debug(v, l.buildFields(fields...)...)
 	}
+}
+
+func (l *richLogger) warning(v any, fields ...LogField) {
+	writeWarning(getWriter(), v, l.buildFields(fields...)...)
+}
+
+func (l *richLogger) neces(v any, fields ...LogField) {
+	writeNeces(getWriter(), v, l.buildFields(fields...)...)
 }
 
 func (l *richLogger) err(v any, fields ...LogField) {

@@ -13,7 +13,7 @@ type LogConf struct {
 	Encoding            string              `json:",default=json,options=[json,plain]"`
 	TimeFormat          string              `json:",optional"`
 	Path                string              `json:",default=logs"`
-	Level               string              `json:",default=info,options=[info,error,severe]"`
+	Level               string              `json:",default=info,options=[debug,info,warning,warn,error,neces,severe]"`
 	Compress            bool                `json:",optional"`
 	KeepDays            int                 `json:",optional"`
 	StackCooldownMillis int                 `json:",default=100"`
@@ -33,10 +33,10 @@ type LogConf struct {
   - `plain` mode writes the logs with plain text, with terminal color enabled.
 - `TimeFormat`: customize the time format, optional. Default is `2006-01-02T15:04:05.000Z07:00`.
 - `Path`: set the log path, default to `logs`.
-- `Level`: the logging level to filter logs. Default is `info`.
-  - `info`, all logs are written.
-  - `error`, `info` logs are suppressed.
-  - `severe`, `info` and `error` logs are suppressed, only `severe` logs are written.
+- `Level` sets the minimum log level and defaults to `info`. The order is `debug` < `info` < `warning` < `error` < `neces` < `severe`.
+  - The `warn` setting is an alias for `warning`. The file writer sends warnings and essential messages to `access.log`.
+  - Use `Neces` for essential information such as service startup. These messages go to standard output or the access log. The `error` threshold includes them and `severe` suppresses them.
+  - Use named constants with `SetLevel`. The numeric values of `ErrorLevel` and `SevereLevel` have changed.
 - `Compress`: whether or not to compress log files, only works with `file` mode.
 - `KeepDays`: how many days that the log files are kept, after the given days, the outdated files will be deleted automatically. It has no effect on `console` mode.
 - `StackCooldownMillis`: how many milliseconds to rewrite stacktrace again. It’s used to avoid stacktrace flooding.
@@ -49,7 +49,22 @@ type LogConf struct {
 ## Logging methods
 
 ```go
+logx.Warningf("retry attempt %d", attempt)
+logc.Necesw(ctx, "service started", logx.Field("node", node))
+```
+
+```go
 type Logger interface {
+	Warning(...any)
+	Warningf(string, ...any)
+	Warningfn(func() any)
+	Warningv(any)
+	Warningw(string, ...LogField)
+	Neces(...any)
+	Necesf(string, ...any)
+	Necesfn(func() any)
+	Necesv(any)
+	Necesw(string, ...LogField)
 	// Error logs a message at error level.
 	Error(...any)
 	// Errorf logs a message at error level.
@@ -81,10 +96,10 @@ type Logger interface {
 }
 ```
 
-- `Error`, `Info`, `Slow`: write any kind of messages into logs, with like `fmt.Sprint(…)`.
-- `Errorf`, `Infof`, `Slowf`: write messages with given format into logs.
-- `Errorv`, `Infov`, `Slowv`: write any kind of messages into logs, with json marshalling to encode them.
-- `Errorw`, `Infow`, `Sloww`: write the string message with given `key:value` fields.
+- `Info`, `Warning`, `Error`, `Neces`, `Slow`: write any kind of messages into logs, with like `fmt.Sprint(…)`.
+- `Infof`, `Warningf`, `Errorf`, `Necesf`, `Slowf`: write messages with given format into logs.
+- `Infov`, `Warningv`, `Errorv`, `Necesv`, `Slowv`: write any kind of messages into logs, with json marshalling to encode them.
+- `Infow`, `Warningw`, `Errorw`, `Necesw`, `Sloww`: write the string message with given `key:value` fields.
 - `WithContext`: inject the given ctx into the log messages, typically used to log `trace-id` and `span-id`.
 - `WithDuration`: write elapsed duration into the log messages, with key `duration`.
 

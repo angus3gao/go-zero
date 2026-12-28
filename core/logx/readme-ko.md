@@ -13,7 +13,7 @@ type LogConf struct {
 	Encoding            string              `json:",default=json,options=[json,plain]"`
 	TimeFormat          string              `json:",optional"`
 	Path                string              `json:",default=logs"`
-	Level               string              `json:",default=info,options=[info,error,severe]"`
+	Level               string              `json:",default=info,options=[debug,info,warning,warn,error,neces,severe]"`
 	Compress            bool                `json:",optional"`
 	KeepDays            int                 `json:",optional"`
 	StackCooldownMillis int                 `json:",default=100"`
@@ -33,10 +33,10 @@ type LogConf struct {
   - `plain` 모드는 터미널 색상이 활성화된 일반 텍스트로 로그를 씁니다.
 - `TimeFormat`: 시간 형식을 사용자 지정합니다. 선택 사항입니다. 기본값은 `2006-01-02T15:04:05.000Z07:00`입니다.
 - `Path`: 로그 경로를 설정합니다. 기본값은 `logs`입니다.
-- `Level`: 로그를 필터링할 로깅 레벨입니다. 기본값은 `info`입니다.
-  - `info`: 모든 로그가 기록됩니다.
-  - `error`: `info` 로그가 억제됩니다.
-  - `severe`: `info`와 `error` 로그가 억제되고 `severe` 로그만 기록됩니다.
+- `Level`은 기록할 최소 로그 레벨이며 기본값은 `info`입니다. 낮은 순서부터 `debug` < `info` < `warning` < `error` < `neces` < `severe`입니다.
+  - 설정에서 `warn`은 `warning`의 별칭입니다. 파일 모드에서는 경고와 필수 정보를 모두 `access.log`에 기록합니다.
+  - `Neces`는 서비스 시작과 같은 필수 정보를 표준 출력 또는 접근 로그에 기록합니다. `error` 레벨에서도 출력되며 `severe`에서는 출력되지 않습니다.
+  - `ErrorLevel`과 `SevereLevel`의 숫자 값이 변경되었으므로 `SetLevel`에는 이름이 지정된 상수를 사용하세요.
 - `Compress`: 로그 파일 압축 여부입니다. `file` 모드에서만 동작합니다.
 - `KeepDays`: 로그 파일을 보관할 일수입니다. 지정한 일수가 지나면 오래된 파일이 자동으로 삭제됩니다. `console` 모드에는 영향을 주지 않습니다.
 - `StackCooldownMillis`: 스택 트레이스를 다시 기록하기까지의 밀리초입니다. 스택 트레이스 로그 폭주를 방지하는 데 사용됩니다.
@@ -49,7 +49,22 @@ type LogConf struct {
 ## 로깅 메서드
 
 ```go
+logx.Warningf("retry attempt %d", attempt)
+logc.Necesw(ctx, "service started", logx.Field("node", node))
+```
+
+```go
 type Logger interface {
+	Warning(...any)
+	Warningf(string, ...any)
+	Warningfn(func() any)
+	Warningv(any)
+	Warningw(string, ...LogField)
+	Neces(...any)
+	Necesf(string, ...any)
+	Necesfn(func() any)
+	Necesv(any)
+	Necesw(string, ...LogField)
 	// Error logs a message at error level.
 	Error(...any)
 	// Errorf logs a message at error level.
@@ -81,10 +96,10 @@ type Logger interface {
 }
 ```
 
-- `Error`, `Info`, `Slow`: `fmt.Sprint(…)`처럼 모든 종류의 메시지를 로그에 씁니다.
-- `Errorf`, `Infof`, `Slowf`: 지정한 형식으로 메시지를 로그에 씁니다.
-- `Errorv`, `Infov`, `Slowv`: 모든 종류의 메시지를 json 마샬링으로 인코딩해 로그에 씁니다.
-- `Errorw`, `Infow`, `Sloww`: 지정한 `key:value` 필드와 함께 문자열 메시지를 씁니다.
+- `Info`, `Warning`, `Error`, `Neces`, `Slow`: `fmt.Sprint(…)`처럼 모든 종류의 메시지를 로그에 씁니다.
+- `Infof`, `Warningf`, `Errorf`, `Necesf`, `Slowf`: 지정한 형식으로 메시지를 로그에 씁니다.
+- `Infov`, `Warningv`, `Errorv`, `Necesv`, `Slowv`: 모든 종류의 메시지를 json 마샬링으로 인코딩해 로그에 씁니다.
+- `Infow`, `Warningw`, `Errorw`, `Necesw`, `Sloww`: 지정한 `key:value` 필드와 함께 문자열 메시지를 씁니다.
 - `WithContext`: 지정한 ctx를 로그 메시지에 주입합니다. 일반적으로 `trace-id`와 `span-id`를 기록하는 데 사용됩니다.
 - `WithDuration`: 경과 시간을 `duration` 키로 로그 메시지에 씁니다.
 

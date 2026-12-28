@@ -43,6 +43,18 @@ type (
 		Bi(v any)
 	}
 
+	// WarningWriter lets a custom Writer handle warning messages separately.
+	// Other writers receive them through Info with a severity field.
+	WarningWriter interface {
+		Warning(v any, fields ...LogField)
+	}
+
+	// NecesWriter lets a custom Writer handle essential messages separately.
+	// Other writers receive them through Info with a severity field.
+	NecesWriter interface {
+		Neces(v any, fields ...LogField)
+	}
+
 	atomicWriter struct {
 		writer Writer
 		lock   sync.RWMutex
@@ -124,6 +136,34 @@ func (c comboWriter) Close() error {
 func (c comboWriter) Debug(v any, fields ...LogField) {
 	for _, w := range c.writers {
 		w.Debug(v, fields...)
+	}
+}
+
+func writeWarning(w Writer, v any, fields ...LogField) {
+	if dst, ok := w.(WarningWriter); ok {
+		dst.Warning(v, fields...)
+		return
+	}
+	w.Info(v, append(fields, Field("severity", levelWarning))...)
+}
+
+func (c comboWriter) Warning(v any, fields ...LogField) {
+	for _, w := range c.writers {
+		writeWarning(w, v, fields...)
+	}
+}
+
+func writeNeces(w Writer, v any, fields ...LogField) {
+	if dst, ok := w.(NecesWriter); ok {
+		dst.Neces(v, fields...)
+		return
+	}
+	w.Info(v, append(fields, Field("severity", levelNeces))...)
+}
+
+func (c comboWriter) Neces(v any, fields ...LogField) {
+	for _, w := range c.writers {
+		writeNeces(w, v, fields...)
 	}
 }
 
@@ -278,6 +318,14 @@ func (w *concreteWriter) Close() error {
 
 func (w *concreteWriter) Debug(v any, fields ...LogField) {
 	output(w.infoLog, levelDebug, v, fields...)
+}
+
+func (w *concreteWriter) Warning(v any, fields ...LogField) {
+	output(w.infoLog, levelWarning, v, fields...)
+}
+
+func (w *concreteWriter) Neces(v any, fields ...LogField) {
+	output(w.infoLog, levelNeces, v, fields...)
 }
 
 func (w *concreteWriter) Error(v any, fields ...LogField) {
@@ -456,6 +504,10 @@ func wrapLevelWithColor(level string) string {
 	switch level {
 	case levelAlert:
 		colour = color.FgRed
+	case levelWarning:
+		colour = color.FgYellow
+	case levelNeces:
+		colour = color.FgCyan
 	case levelError:
 		colour = color.FgRed
 	case levelSevere:
