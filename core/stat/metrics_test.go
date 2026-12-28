@@ -14,7 +14,8 @@ func TestMetrics(t *testing.T) {
 	DisableLog()
 	defer logEnabled.Set(true)
 
-	counts := []int{1, 5, 10, 100, 1000, 1000}
+	assert.Equal(t, 5*time.Minute, DefaultLogInterval)
+	counts := []int{1, 5, 10, 100, 300, 1000}
 	for _, count := range counts {
 		m := NewMetrics("foo")
 		m.SetName("bar")
@@ -29,6 +30,8 @@ func TestMetrics(t *testing.T) {
 		SetReportWriter(&writer)
 		m.executor.Flush()
 		assert.Equal(t, "bar", writer.report.Name)
+		assert.Equal(t, float32(count)/300, writer.report.ReqsPerSecond)
+		assert.Equal(t, 1, writer.report.Drops)
 	}
 }
 

@@ -56,14 +56,12 @@ func (s *SheddingStat) loop(c <-chan time.Time) {
 			continue
 		}
 
-		c := stat.CpuUsage()
-		if st.Drop == 0 {
-			logx.Statf("(%s) shedding_stat [1m], cpu: %d, total: %d, pass: %d, drop: %d",
-				s.name, c, st.Total, st.Pass, st.Drop)
-		} else {
-			logx.Statf("(%s) shedding_stat_drop [1m], cpu: %d, total: %d, pass: %d, drop: %d",
-				s.name, c, st.Total, st.Pass, st.Drop)
+		label := "shedding_stat"
+		if st.Drop > 0 {
+			label = "shedding_stat_drop"
 		}
+		logx.Statf("(%s) %s [%dm], cpu: %d, total: %d, pass: %d, drop: %d",
+			s.name, label, stat.DefaultLogInterval/time.Minute, stat.CpuUsage(), st.Total, st.Pass, st.Drop)
 	}
 }
 
@@ -76,7 +74,7 @@ func (s *SheddingStat) reset() snapshot {
 }
 
 func (s *SheddingStat) run() {
-	ticker := time.NewTicker(time.Minute)
+	ticker := time.NewTicker(stat.DefaultLogInterval)
 	defer ticker.Stop()
 
 	s.loop(ticker.C)

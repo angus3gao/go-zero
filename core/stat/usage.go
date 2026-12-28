@@ -14,7 +14,6 @@ import (
 const (
 	// 250ms and 0.95 as beta will count the average cpu load for past 5 seconds
 	cpuRefreshInterval = time.Millisecond * 250
-	allRefreshInterval = time.Minute
 	// moving average beta hyperparameter
 	beta = 0.95
 )
@@ -25,8 +24,8 @@ func init() {
 	go func() {
 		cpuTicker := time.NewTicker(cpuRefreshInterval)
 		defer cpuTicker.Stop()
-		allTicker := time.NewTicker(allRefreshInterval)
-		defer allTicker.Stop()
+		logTicker := time.NewTicker(DefaultLogInterval)
+		defer logTicker.Stop()
 
 		for {
 			select {
@@ -38,7 +37,7 @@ func init() {
 					usage := int64(float64(prevUsage)*beta + float64(curUsage)*(1-beta))
 					atomic.StoreInt64(&cpuUsage, usage)
 				})
-			case <-allTicker.C:
+			case <-logTicker.C:
 				if logEnabled.True() {
 					printUsage()
 				}

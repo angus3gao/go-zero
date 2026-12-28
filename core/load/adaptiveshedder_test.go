@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/zeromicro/go-zero/core/collection"
 	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logx/logtest"
 	"github.com/zeromicro/go-zero/core/mathx"
 	"github.com/zeromicro/go-zero/core/stat"
 	"github.com/zeromicro/go-zero/core/syncx"
@@ -122,7 +123,7 @@ func TestAdaptiveShedderMaxFlight(t *testing.T) {
 }
 
 func TestAdaptiveShedderShouldDrop(t *testing.T) {
-	logx.Disable()
+	logtest.Discard(t)
 	passCounter := newRollingWindow()
 	rtCounter := newRollingWindow()
 	for i := 0; i < 10; i++ {
@@ -177,7 +178,7 @@ func TestAdaptiveShedderShouldDrop(t *testing.T) {
 }
 
 func TestAdaptiveShedderStillHot(t *testing.T) {
-	logx.Disable()
+	logtest.Discard(t)
 	passCounter := newRollingWindow()
 	rtCounter := newRollingWindow()
 	for i := 0; i < 10; i++ {

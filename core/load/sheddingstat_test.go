@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/zeromicro/go-zero/core/logx/logtest"
 )
 
 func TestSheddingStat(t *testing.T) {
@@ -24,26 +25,32 @@ func TestSheddingStat(t *testing.T) {
 	assert.Equal(t, int64(7), result.Drop)
 }
 
-func TestLoopTrue(t *testing.T) {
-	ch := make(chan time.Time, 1)
-	ch <- time.Now()
-	close(ch)
-	st := new(SheddingStat)
+func TestSheddingStatLogInterval(t *testing.T) {
+	defer logEnabled.Set(logEnabled.True())
 	logEnabled.Set(true)
-	st.loop(ch)
-}
-
-func TestLoopTrueAndDrop(t *testing.T) {
-	ch := make(chan time.Time, 1)
-	ch <- time.Now()
-	close(ch)
-	st := new(SheddingStat)
-	st.IncrementDrop()
-	logEnabled.Set(true)
-	st.loop(ch)
+	buf := logtest.NewCollector(t)
+	st := &SheddingStat{name: "api"}
+	for _, tc := range []struct {
+		drop  bool
+		label string
+	}{
+		{false, "(api) shedding_stat [5m]"},
+		{true, "(api) shedding_stat_drop [5m]"},
+	} {
+		buf.Reset()
+		if tc.drop {
+			st.IncrementDrop()
+		}
+		ch := make(chan time.Time, 1)
+		ch <- time.Now()
+		close(ch)
+		st.loop(ch)
+		assert.Contains(t, buf.Content(), tc.label)
+	}
 }
 
 func TestLoopFalseAndDrop(t *testing.T) {
+	defer logEnabled.Set(logEnabled.True())
 	ch := make(chan time.Time, 1)
 	ch <- time.Now()
 	close(ch)

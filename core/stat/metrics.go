@@ -10,8 +10,11 @@ import (
 	"github.com/zeromicro/go-zero/core/syncx"
 )
 
+// DefaultLogInterval is the reporting interval for request, resource usage
+// and load shedding statistics.
+const DefaultLogInterval = 5 * time.Minute
+
 var (
-	logInterval  = time.Minute
 	writerLock   sync.Mutex
 	reportWriter Writer = nil
 	logEnabled          = syncx.ForAtomicBool(true)
@@ -64,7 +67,7 @@ func NewMetrics(name string) *Metrics {
 	}
 
 	return &Metrics{
-		executor:  executors.NewPeriodicalExecutor(logInterval, container),
+		executor:  executors.NewPeriodicalExecutor(DefaultLogInterval, container),
 		container: container,
 	}
 }
@@ -127,7 +130,7 @@ func (c *metricsContainer) Execute(v any) {
 		Name:          c.name,
 		Timestamp:     time.Now().Unix(),
 		Pid:           c.pid,
-		ReqsPerSecond: float32(size) / float32(logInterval/time.Second),
+		ReqsPerSecond: float32(size) / float32(DefaultLogInterval.Seconds()),
 		Drops:         drops,
 	}
 
