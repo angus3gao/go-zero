@@ -132,3 +132,22 @@ func TestWarningNecesWriterRouting(t *testing.T) {
 	require.Contains(t, errs.String(), "failed")
 	require.NotContains(t, access.String(), "failed")
 }
+
+func TestBiIndependentOfLevel(t *testing.T) {
+	buf := captureLevels(t)
+	event := map[string]string{"base_key": "Purchase", "order_id": "test"}
+	for _, threshold := range []uint32{DebugLevel, InfoLevel, WarningLevel, ErrorLevel, NecesLevel, SevereLevel} {
+		buf.Reset()
+		SetLevel(threshold)
+		Bi(event)
+		require.JSONEq(t, `{"base_key":"Purchase","order_id":"test"}`, buf.String())
+	}
+
+	buf.Reset()
+	Info("filtered")
+	Stat("filtered")
+	require.Empty(t, buf.String())
+	Disable()
+	Bi(event)
+	require.Empty(t, buf.String())
+}

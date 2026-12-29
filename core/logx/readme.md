@@ -37,6 +37,7 @@ type LogConf struct {
   - The `warn` setting is an alias for `warning`. The file writer sends warnings and essential messages to `access.log`.
   - Use `Neces` for essential information such as service startup. These messages go to standard output or the access log. The `error` threshold includes them and `severe` suppresses them.
   - Use named constants with `SetLevel`. The numeric values of `ErrorLevel` and `SevereLevel` have changed.
+  - `Bi` writes raw JSON events at every log level. `Disable()` also suppresses these events. `Stat` still requires the info or debug level and enabled statistics.
 - `Compress`: whether or not to compress log files, only works with `file` mode.
 - `KeepDays`: how many days that the log files are kept, after the given days, the outdated files will be deleted automatically. It has no effect on `console` mode.
 - `StackCooldownMillis`: how many milliseconds to rewrite stacktrace again. It’s used to avoid stacktrace flooding.

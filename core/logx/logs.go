@@ -261,8 +261,10 @@ func Info(v ...any) {
 	}
 }
 
+// Bi emits a raw business event independently of the diagnostic threshold.
+// Disable still silences all output.
 func Bi(v any) {
-	if shallLog(InfoLevel) {
+	if atomic.LoadUint32(&logLevel) != disableLevel {
 		writeBi(v)
 	}
 }

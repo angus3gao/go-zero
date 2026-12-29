@@ -37,6 +37,7 @@ type LogConf struct {
   - `warn` 是 `warning` 的配置别名。内置文件输出将警告和必要信息都写入 `access.log`。
   - `Neces` 用于记录服务启动、配置生效等必要信息。它使用标准输出或访问日志，级别设为 `error` 时仍会输出，设为 `severe` 时会被过滤。
   - 调用 `SetLevel` 时请使用命名常量。新增级别后，`ErrorLevel` 和 `SevereLevel` 的数值已变更。
+  - `Bi` 在所有级别下均按原始 JSON 格式写入业务事件，`Disable()` 会同时关闭这些事件。`Stat` 仍需启用统计并使用 info 或 debug 级别。
 - `Compress`: 是否压缩日志文件，只在 `file` 模式下工作
 - `KeepDays`：日志文件被保留多少天，在给定的天数之后，过期的文件将被自动删除。对 `console` 模式没有影响
 - `StackCooldownMillis`：多少毫秒后再次写入堆栈跟踪。用来避免堆栈跟踪日志过多
